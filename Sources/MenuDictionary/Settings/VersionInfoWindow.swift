@@ -3,8 +3,10 @@ import SwiftUI
 @MainActor
 final class VersionInfoWindow {
     private let window: NSWindow
+    private let updates: AppUpdates
 
     init(updates: AppUpdates) {
+        self.updates = updates
         let controller = NSHostingController(rootView: VersionInfoView(updates: updates))
         window = NSWindow(contentViewController: controller)
         window.styleMask = [.titled, .closable]
@@ -17,6 +19,7 @@ final class VersionInfoWindow {
     func show() {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        updates.check()
     }
 }
 
@@ -35,21 +38,33 @@ private struct VersionInfoView: View {
                 }
             }
             MenuSeparator()
-            Toggle("自动检查更新", isOn: Binding(get: { updates.automaticChecks }, set: { updates.setAutomaticChecks($0) }))
-                .toggleStyle(.switch)
+            SettingsSwitchRow(title: "自动检查更新", isOn: Binding(get: { updates.automaticChecks }, set: { updates.setAutomaticChecks($0) }))
             HStack {
-                if let latest = updates.availableVersion {
-                    Text("可更新至 \(latest)").foregroundStyle(.secondary)
-                }
+                statusText.font(.callout)
                 Spacer()
-                Button("检查更新…", action: updates.check)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!updates.canCheck)
+                Button(updates.availableVersion == nil ? "检查更新" : "更新…") {
+                    if updates.availableVersion != nil { updates.install() } else { updates.check() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!updates.canCheck || updates.status == .checking)
             }
         }
         .tint(AppTheme.accent)
         .padding(20)
         .frame(width: 320)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var statusText: some View {
+        switch updates.status {
+        case .idle: EmptyView()
+        case .checking: Text("正在检查更新…").foregroundStyle(.secondary)
+        case .current: Text("已是最新版本").foregroundStyle(.green)
+        case .ahead: Text("当前版本高于发布版").foregroundStyle(.secondary)
+        case .available(let version): Text("发现新版本 \(version)")
+        case .unavailable(let reason): Text("暂无适用的更新").help(reason)
+        case .failed(let reason): Text("检查失败，请重试").help(reason)
+        }
     }
 }

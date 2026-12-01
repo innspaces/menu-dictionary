@@ -44,10 +44,10 @@ struct SettingsView: View {
             .frame(minHeight: 38)
 
             MenuSeparator().padding(.horizontal, 8)
-            MenuActionRow("登录时启动", icon: .power, checked: preferences.isLaunchAtLoginRegistered) {
-                preferences.setLaunchAtLogin(!preferences.isLaunchAtLoginRegistered)
-            }
-            .accessibilityIdentifier("settings.login")
+            let login = Binding(get: { preferences.isLaunchAtLoginRegistered }, set: { preferences.setLaunchAtLogin($0) })
+            SettingsSwitchRow(title: "登录时启动", icon: .power, isOn: login, horizontalInset: 10, minHeight: 36)
+                .modifier(MenuRowHover())
+                .accessibilityIdentifier("settings.login")
 
             if preferences.loginStatus == .requiresApproval {
                 MenuActionRow("打开登录项设置", icon: .externalLink) {
@@ -74,18 +74,26 @@ struct SettingsView: View {
     }
 }
 
-/// 整行响应点击与悬停，开关类菜单项在尾部显示其实际状态。
+/// 普通菜单项和开关项共用悬停反馈。
+private struct MenuRowHover: ViewModifier {
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(.primary.opacity(hovering ? 0.09 : 0), in: .rect(cornerRadius: 8))
+            .contentShape(.rect)
+            .onHover { hovering = $0 }
+    }
+}
+
 private struct MenuActionRow: View {
     let title: String
     let icon: TablerIcon
-    let checked: Bool?
     let action: () -> Void
-    @State private var hovering = false
 
-    init(_ title: String, icon: TablerIcon, checked: Bool? = nil, action: @escaping () -> Void) {
+    init(_ title: String, icon: TablerIcon, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
-        self.checked = checked
         self.action = action
     }
 
@@ -96,19 +104,11 @@ private struct MenuActionRow: View {
                     .accessibilityHidden(true)
                 Text(title)
                 Spacer(minLength: 10)
-                if let checked {
-                    (checked ? TablerIcon.checked : .circle).sized(16)
-                        .foregroundStyle(checked ? AppTheme.accent : .secondary)
-                        .accessibilityHidden(true)
-                }
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-            .background(.primary.opacity(hovering ? 0.09 : 0), in: .rect(cornerRadius: 8))
-            .contentShape(.rect)
+            .modifier(MenuRowHover())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityValue(checked.map { $0 ? "已开启" : "已关闭" } ?? "")
     }
 }
