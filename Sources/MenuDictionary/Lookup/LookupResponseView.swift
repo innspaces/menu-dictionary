@@ -1,0 +1,33 @@
+import SwiftUI
+
+/// 两个窗口共享词条、译文和错误操作，自动适应所在容器的阅读宽度。
+struct LookupResponseView: View {
+    let model: LookupModel
+    var isReadingWindow = false
+
+    var body: some View {
+        switch model.content {
+        case .result(.definition(let definition)):
+            DefinitionView(definition: definition, showsHeadword: isReadingWindow)
+                .id(definition.word)
+        case .result(.translation(let translation)):
+            TextTranslationView(result: translation, isReadingWindow: isReadingWindow)
+                .id(translation.source)
+        case .empty(let message):
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(8)
+        case .failed:
+            HStack {
+                Text("暂时无法连接有道")
+                Button("重试", action: model.retry)
+                    .controlSize(.small)
+            }
+            .font(.callout)
+            .padding(8)
+        case .menu, .idle, .suggestions:
+            EmptyView()
+        }
+    }
+}

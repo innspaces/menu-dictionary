@@ -1,0 +1,68 @@
+import AppKit
+import SwiftUI
+
+/// 管理可重复打开的详情窗口。每次从面板接手独立会话，关闭时释放视图与请求。
+@MainActor
+final class LookupDetailWindow: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private var model: LookupModel?
+
+    func present(_ model: LookupModel, query: String) {
+        model.lookUp(query)
+        display(model)
+    }
+
+    /// 菜单入口优先带回已有草稿，首次打开则提供空白编辑区。
+    func showMainWindow(client: YoudaoClient) {
+        if let window {
+            bringForward(window)
+        } else {
+            let model = LookupModel(client: client) { _, _ in }
+            display(model)
+        }
+    }
+
+    private func display(_ model: LookupModel) {
+        self.model?.cancel()
+        self.model = model
+        let window = self.window ?? makeWindow()
+        self.window = window
+        let host = NSHostingView(rootView: LookupDetailView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        bringForward(window)
+    }
+
+    private func bringForward(_ window: NSWindow) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// 标准可缩放窗口保留用户上次调整的位置和大小。
+    private func makeWindow() -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 530),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "翻译"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.contentMinSize = NSSize(width: 440, height: 360)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        window.setFrameAutosaveName("LookupDetail")
+        return window
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model?.cancel()
+        model = nil
+        window?.contentView = nil
+        window = nil
+    }
+}

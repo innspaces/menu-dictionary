@@ -1,0 +1,193 @@
+import Foundation
+import Observation
+
+/// 管理单次弹层会话的输入、候选选中状态和查询请求。
+@MainActor
+@Observable
+final class LookupModel {
+    enum Request: Equatable {
+        case suggestions(String)
+        case lookup(String, openIfTranslated: Bool)
+    }
+
+    enum Content {
+        case menu
+        case idle
+        case suggestions([Suggestion])
+        case result(LookupResult)
+        case empty(String)
+        case failed(Request)
+    }
+
+    private(set) var query: String
+    private(set) var content: Content = .menu
+    private(set) var selectedIndex: Int?
+    @ObservationIgnored private let onOpenPassage: (LookupModel, String) -> Void
+    @ObservationIgnored private let client: YoudaoClient
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var fetching: Request?
+
+    init(client: YoudaoClient, initialQuery: String = "", onOpenPassage: @escaping (LookupModel, String) -> Void) {
+        query = initialQuery
+        self.onOpenPassage = onOpenPassage
+        self.client = client
+    }
+
+    var showsMenu: Bool {
+        if case .menu = content { return true }
+        return false
+    }
+
+    /// 保留输入，仅清除结果、选中项和正在进行的查询。
+    func showMenu() {
+        cancel()
+        selectedIndex = nil
+        content = .menu
+    }
+
+    /// 等待首次返回时保留当前窗口高度，避免先缩成输入框再展开。
+    var hasDisplayContent: Bool {
+        if showsMenu { return false }
+        if case .idle = content { return false }
+        return true
+    }
+
+    /// 根据用户输入刷新联想，结果返回后再替换当前内容。
+    func updateQuery(_ value: String) {
+        // 原生编辑器在恢复选区时也会回写相同文本，此时仍停留在菜单。
+        guard query != value else { return }
+        query = value
+        if value.isEmpty {
+            showMenu()
+            return
+        }
+        if showsMenu { content = .idle }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 长文本只在用户提交时查询，避免把整段文字反复发送给联想接口。
+        guard !trimmed.isEmpty, trimmed.count <= 48, !trimmed.contains(where: \.isNewline) else {
+            cancel()
+            selectedIndex = nil
+            content = .idle
+            return
+        }
+        load(.suggestions(trimmed))
+    }
+
+    /// 主窗口停笔半秒后查词或翻译。组字仍在进行时继续等待，清空则立即取消。
+    func editMainWindowQuery(_ text: String, isComposing: @escaping @MainActor () -> Bool) {
+        guard query != text else { return }
+        query = text
+        content = .idle
+        guard !text.isEmpty else {
+            cancel()
+            return
+        }
+        load(.lookup(text, openIfTranslated: false), afterTyping: isComposing)
+    }
+
+    /// 移动候选高亮位置，仅在当前候选可操作时接管方向键。
+    func moveSelection(by offset: Int) -> Bool {
+        guard task == nil, case .suggestions(let entries) = content, !entries.isEmpty else { return false }
+        if let selectedIndex {
+            self.selectedIndex = min(max(selectedIndex + offset, 0), entries.count - 1)
+        } else {
+            selectedIndex = offset > 0 ? 0 : entries.count - 1
+        }
+        return true
+    }
+
+    /// 方向键选中的词条始终留在弹层。提交原文时按词、句段或实际结果路由。
+    func submit() {
+        if task == nil, case .suggestions(let entries) = content, let selectedIndex {
+            open(entries[selectedIndex])
+            return
+        }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        switch LookupIntent(text) {
+        case .word:
+            lookUp(text)
+        case .passage:
+            onOpenPassage(self, text)
+        case .resolveFromResult:
+            lookUp(text, openIfTranslated: true)
+        }
+    }
+
+    /// 在面板中预览鼠标选中的候选。
+    func open(_ suggestion: Suggestion) {
+        guard task == nil else { return }
+        lookUp(suggestion.entry)
+    }
+
+    /// 提交词条或文本。将已有预览带入独立窗口时直接沿用结果。
+    func lookUp(_ text: String, openIfTranslated: Bool = false) {
+        if query == text, task == nil, case .result(let result) = content {
+            if openIfTranslated, case .translation = result { onOpenPassage(self, text) }
+            return
+        }
+        query = text
+        content = .idle
+        load(.lookup(text, openIfTranslated: openIfTranslated))
+    }
+
+    /// 按出错前的查询方式重试。
+    func retry() {
+        guard task == nil, case .failed(let request) = content else { return }
+        load(request)
+    }
+
+    /// 弹层关闭或查询替换时取消在途请求。
+    func cancel() {
+        task?.cancel()
+        task = nil
+        fetching = nil
+    }
+
+    /// 统一管理防抖、取消和结果发布，避免旧响应覆盖较新的输入。
+    private func load(_ request: Request, afterTyping isComposing: (@MainActor () -> Bool)? = nil) {
+        // 手动查询可以跳过停笔等待，已发出的同一请求则直接复用。
+        guard fetching != request else { return }
+        cancel()
+        selectedIndex = nil
+
+        task = Task { [weak self, client] in
+            do {
+                if let isComposing {
+                    repeat {
+                        try await Task.sleep(for: .milliseconds(500))
+                    } while isComposing()
+                } else if case .suggestions = request {
+                    try await Task.sleep(for: .milliseconds(160))
+                }
+                try Task.checkCancellation()
+                self?.fetching = request
+                let result: Content
+                switch request {
+                case .suggestions(let query):
+                    let entries = try await client.suggestions(for: query)
+                    let emptyMessage = query.contains(where: \.isWhitespace) ? "按回车查词或翻译" : "没有匹配的候选词"
+                    result = entries.isEmpty ? .empty(emptyMessage) : .suggestions(entries)
+                case .lookup(let query, _):
+                    let lookup = try await client.lookup(query)
+                    result = lookup.map(Content.result) ?? .empty("没有找到释义或译文")
+                }
+                try Task.checkCancellation()
+                self?.finish(with: result)
+                if case .lookup(let text, true) = request, case .result(.translation) = result, let self {
+                    self.onOpenPassage(self, text)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.finish(with: .failed(request))
+            }
+        }
+    }
+
+    /// 结束请求并一次性提交可见结果，避免请求过程触发布局变化。
+    private func finish(with content: Content) {
+        task = nil
+        fetching = nil
+        self.content = content
+    }
+}
