@@ -9,46 +9,65 @@ final class AppUpdates: NSObject, ObservableObject, @preconcurrency SPUStandardU
         case available(String), unavailable(String), failed(String)
     }
 
-    @Published private(set) var canCheck = false
     @Published private(set) var automaticChecks = false
     @Published private(set) var status = Status.idle
     var availableVersion: String? {
         if case let .available(version) = status { return version }
         return nil
     }
-    private lazy var controller = SPUStandardUpdaterController(
-        startingUpdater: false, updaterDelegate: self, userDriverDelegate: self
+    private lazy var driver = VersionUpdateDriver(hostBundle: .main, delegate: self)
+    private lazy var updater = SPUUpdater(
+        hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self
     )
+    private var pendingPresentation = false
+    private var readinessObservation: AnyCancellable?
 
     func start() {
-        controller.startUpdater()
-        let updater = controller.updater
-        updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
+        do {
+            try updater.start()
+        } catch {
+            status = .failed(error.localizedDescription)
+            return
+        }
+        // 后台会话可能正在下载或准备安装，等它可以交互时再将同一个提示带到前台。
+        readinessObservation = updater.publisher(for: \.canCheckForUpdates)
+            .filter { $0 }
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.presentPendingUpdate() }
+            }
         updater.publisher(for: \.automaticallyChecksForUpdates).assign(to: &$automaticChecks)
     }
 
-    /// 查询签名清单，只在用户选择安装时进入 Sparkle 的交互流程。
+    /// 从版本窗口发起一次交互式查询，发现新版时直接进入安装确认。
     func check() {
-        let updater = controller.updater
+        driver.versionWindowIsOpen = true
         if updater.sessionInProgress {
+            pendingPresentation = true
+            presentPendingUpdate()
             if status == .idle { status = .checking }
             return
         }
-        guard canCheck else {
+        guard updater.canCheckForUpdates else {
             status = .failed("更新服务暂不可用")
             return
         }
         status = .checking
-        updater.checkForUpdateInformation()
+        updater.checkForUpdates()
     }
 
-    func install() {
-        guard availableVersion != nil, canCheck else { return }
-        controller.checkForUpdates(nil)
+    func versionWindowDidClose() {
+        driver.versionWindowIsOpen = false
+        pendingPresentation = false
+    }
+
+    private func presentPendingUpdate() {
+        guard pendingPresentation, availableVersion != nil, updater.canCheckForUpdates else { return }
+        pendingPresentation = false
+        updater.checkForUpdates()
     }
 
     func setAutomaticChecks(_ enabled: Bool) {
-        controller.updater.automaticallyChecksForUpdates = enabled
+        updater.automaticallyChecksForUpdates = enabled
     }
 
     var supportsGentleScheduledUpdateReminders: Bool { true }
@@ -60,6 +79,7 @@ final class AppUpdates: NSObject, ObservableObject, @preconcurrency SPUStandardU
     /// Sparkle 会把没有可用更新也作为错误返回，只有版本相同才显示绿色确认。
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
         let error = error as NSError
+        pendingPresentation = false
         let code = error.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber
         switch code.flatMap({ SPUNoUpdateFoundReason(rawValue: $0.int32Value) }) {
         case .onLatestVersion: status = .current
@@ -69,6 +89,7 @@ final class AppUpdates: NSObject, ObservableObject, @preconcurrency SPUStandardU
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        if error != nil || availableVersion == nil { pendingPresentation = false }
         guard status == .checking else { return }
         status = error.map { .failed($0.localizedDescription) } ?? .idle
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 @MainActor
-final class VersionInfoWindow {
+final class VersionInfoWindow: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let updates: AppUpdates
 
@@ -13,6 +13,8 @@ final class VersionInfoWindow {
         window.title = "版本信息"
         window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
+        super.init()
+        window.delegate = self
         window.center()
     }
 
@@ -20,6 +22,10 @@ final class VersionInfoWindow {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         updates.check()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        updates.versionWindowDidClose()
     }
 }
 
@@ -39,15 +45,7 @@ private struct VersionInfoView: View {
             }
             MenuSeparator()
             SettingsSwitchRow(title: "自动检查更新", isOn: Binding(get: { updates.automaticChecks }, set: { updates.setAutomaticChecks($0) }))
-            HStack {
-                statusText.font(.callout)
-                Spacer()
-                Button(updates.availableVersion == nil ? "检查更新" : "更新…") {
-                    if updates.availableVersion != nil { updates.install() } else { updates.check() }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!updates.canCheck || updates.status == .checking)
-            }
+            statusText.font(.callout)
         }
         .tint(AppTheme.accent)
         .padding(20)
@@ -64,7 +62,7 @@ private struct VersionInfoView: View {
         case .ahead: Text("当前版本高于发布版").foregroundStyle(.secondary)
         case .available(let version): Text("发现新版本 \(version)")
         case .unavailable(let reason): Text("暂无适用的更新").help(reason)
-        case .failed(let reason): Text("检查失败，请重试").help(reason)
+        case .failed(let reason): Text("检查失败，重新打开此窗口可重试").help(reason)
         }
     }
 }
