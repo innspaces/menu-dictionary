@@ -10,6 +10,12 @@ struct LookupView: View {
     let onShowVersionInfo: () -> Void
     @State private var lastResultHeight: CGFloat = 0
     @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsDetail: Bool {
+        if case .result = model.content { return true }
+        return false
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -45,18 +51,28 @@ struct LookupView: View {
                 menu.fixedSize(horizontal: false, vertical: true)
                 ScrollView { menu }
             }
-        } else if case .suggestions(let entries) = model.content {
-            let height = CGFloat(entries.count) * SuggestionList.rowHeight
-            ScrollView {
-                SuggestionList(entries: entries, selectedIndex: model.selectedIndex) { suggestion in
-                    model.open(suggestion)
-                    searchFocused = true
+        } else if model.content.suggestions != nil || showsDetail {
+            let entries = model.content.suggestions
+            let height = entries.map { CGFloat($0.count) * SuggestionList.rowHeight } ?? readingHeight
+            // 只有输入框下方的内容交叠过渡；面板按最终高度定位一次。
+            ZStack(alignment: .topLeading) {
+                if let entries {
+                    ScrollView {
+                        SuggestionList(entries: entries, selectedIndex: model.selectedIndex) { suggestion in
+                            model.open(suggestion)
+                            searchFocused = true
+                        }
+                    }
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                } else {
+                    LookupResponseView(model: model)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .identity))
+                        .zIndex(1)
                 }
             }
-            .frame(idealHeight: height, maxHeight: height)
-        } else if case .result = model.content {
-            LookupResponseView(model: model)
-                .frame(idealHeight: readingHeight, maxHeight: readingHeight)
+            .animation(showsDetail && !reduceMotion ? .easeOut(duration: 0.17) : nil, value: showsDetail)
+            .frame(idealHeight: height, maxHeight: height, alignment: .topLeading)
+            .clipped()
         } else {
             LookupResponseView(model: model)
         }

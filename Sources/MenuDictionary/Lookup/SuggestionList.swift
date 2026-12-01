@@ -7,6 +7,7 @@ struct SuggestionList: View {
     let entries: [Suggestion]
     let selectedIndex: Int?
     let onSelect: (Suggestion) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,22 +27,28 @@ struct SuggestionList: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        if isSelected {
-                            TablerIcon.enter.sized(13)
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
+                        TablerIcon.enter.sized(13)
+                            .foregroundStyle(.secondary)
+                            .opacity(isSelected ? 1 : 0)
+                            .accessibilityHidden(true)
                     }
                     .padding(.horizontal, 9)
                     .frame(height: Self.rowHeight)
-                    .background(
-                        isSelected ? AppTheme.accent.opacity(0.17) : Color.clear,
-                        in: .rect(cornerRadius: 8)
-                    )
                     .contentShape(.rect(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .background(alignment: .top) {
+            if let selectedIndex {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(AppTheme.accent.opacity(0.17))
+                    .frame(height: Self.rowHeight)
+                    .offset(y: CGFloat(selectedIndex) * Self.rowHeight)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2, extraBounce: 0), value: selectedIndex)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }

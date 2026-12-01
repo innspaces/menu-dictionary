@@ -17,6 +17,11 @@ final class LookupModel {
         case result(LookupResult)
         case empty(String)
         case failed(Request)
+
+        var suggestions: [Suggestion]? {
+            if case .suggestions(let entries) = self { return entries }
+            return nil
+        }
     }
 
     private(set) var query: String
@@ -127,7 +132,8 @@ final class LookupModel {
             return
         }
         query = text
-        content = .idle
+        // 词条到达前保留候选画面，避免输入框下方先出现一帧空白。
+        if content.suggestions == nil { content = .idle }
         load(.lookup(text, openIfTranslated: openIfTranslated))
     }
 
@@ -149,7 +155,11 @@ final class LookupModel {
         // 手动查询可以跳过停笔等待，已发出的同一请求则直接复用。
         guard fetching != request else { return }
         cancel()
-        selectedIndex = nil
+        if case .lookup(let text, _) = request, case .suggestions(let entries) = content {
+            selectedIndex = entries.firstIndex { $0.entry == text }
+        } else {
+            selectedIndex = nil
+        }
 
         task = Task { [weak self, client] in
             do {

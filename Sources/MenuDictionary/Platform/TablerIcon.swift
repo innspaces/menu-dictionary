@@ -14,6 +14,7 @@ enum TablerIcon: String, View, CaseIterable {
     case info = "info-circle"
     case volumeBody = "volume-body"
     case volumeInnerWave = "volume-inner-wave"
+    case volumeOuterWave = "volume-outer-wave"
 
     @MainActor private static let images: [Self: NSImage] = Dictionary(uniqueKeysWithValues: allCases.map { icon in
         let bundle = Bundle.main.url(forResource: "Tabler", withExtension: nil) == nil ? Bundle.module : Bundle.main

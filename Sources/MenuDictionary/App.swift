@@ -19,6 +19,7 @@ struct MenuDictionaryApp {
 @MainActor
 private final class MenuBarController: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let bookIcon = MenuBookIcon()
     private let client = YoudaoClient()
     private let preferences = Preferences()
     private lazy var panel = MenuBarPanel()
@@ -31,10 +32,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate {
         configureApplicationMenu()
         updates.start()
         guard let button = statusItem.button else { return }
-        let logo = TablerIcon.vocabulary.image.copy() as! NSImage
-        logo.size = NSSize(width: 19, height: 19)
-        button.image = logo
-        button.image?.isTemplate = true
+        button.image = bookIcon.resting
         button.setAccessibilityLabel("轻词")
         button.toolTip = "轻词"
         button.target = self
@@ -92,6 +90,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate {
 
     /// 左键切换查词面板，右键显示设置和退出。
     @objc private func toggleLookup(_ button: NSStatusBarButton) {
+        let wasVisible = panel.isVisible
         if let event = NSApp.currentEvent, event.type == .rightMouseDown {
             showSettings(nil)
         } else if panel.isVisible {
@@ -99,6 +98,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate {
         } else {
             showLookup(attachedTo: button)
         }
+        if !wasVisible && panel.isVisible { bookIcon.turn(on: button) }
     }
 
     /// 为每次打开建立新查词会话，并把平台事件转换为查词操作。
@@ -132,6 +132,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate {
         ) { [weak self] event in
             self?.handleLookupKey(event) == true
         } onDismiss: { [weak self] in
+            if let self, let button = self.statusItem.button { self.bookIcon.reset(on: button) }
             self?.preferences.lastPanelQuery = model.query
             self?.lookup?.cancel()
             self?.lookup = nil
