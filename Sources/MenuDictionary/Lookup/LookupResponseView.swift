@@ -8,14 +8,14 @@ struct LookupResponseView: View {
     var body: some View {
         switch model.content {
         case .result(.definition(let definition)):
-            DefinitionView(definition: definition, showsHeadword: isReadingWindow)
+            DefinitionView(definition: definition, isReadingWindow: isReadingWindow)
                 .id(definition.word)
         case .result(.translation(let translation)):
             TextTranslationView(result: translation, isReadingWindow: isReadingWindow)
                 .id(translation.source)
         case .empty(let message):
             Text(message)
-                .font(.callout)
+                .font(isReadingWindow ? .callout : .system(size: 14))
                 .foregroundStyle(.secondary)
                 .padding(8)
         case .failed:
@@ -24,7 +24,7 @@ struct LookupResponseView: View {
                 Button("重试", action: model.retry)
                     .controlSize(.small)
             }
-            .font(.callout)
+            .font(isReadingWindow ? .callout : .system(size: 14))
             .padding(8)
         case .menu, .idle, .suggestions:
             EmptyView()

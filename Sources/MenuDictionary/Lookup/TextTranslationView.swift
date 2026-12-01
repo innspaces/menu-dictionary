@@ -9,7 +9,7 @@ struct TextTranslationView: View {
         VStack(alignment: .leading, spacing: isReadingWindow ? 14 : 8) {
             HStack {
                 TranslationHeading(title: "译文", icon: .language)
-                    .font(isReadingWindow ? .headline : .callout)
+                    .font(isReadingWindow ? .headline : .system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
@@ -29,7 +29,7 @@ struct TextTranslationView: View {
 
             ScrollView {
                 Text(result.translation)
-                    .font(.system(size: isReadingWindow ? 21 : 17))
+                    .font(.system(size: isReadingWindow ? 21 : 18))
                     .lineSpacing(isReadingWindow ? 7 : 4)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)

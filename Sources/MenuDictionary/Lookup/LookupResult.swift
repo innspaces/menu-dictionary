@@ -14,6 +14,16 @@ struct Definition: Sendable {
     struct Sense: Sendable {
         let partOfSpeech: String?
         let translation: String
+        let audioURL: URL?
+        let gloss: String?
+
+        init(partOfSpeech: String?, translation: String, audioURL: URL?, gloss: String? = nil) {
+            self.partOfSpeech = partOfSpeech
+            self.translation = translation
+            self.audioURL = audioURL
+            let trimmed = gloss?.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ";；")))
+            self.gloss = trimmed?.isEmpty == false ? trimmed : nil
+        }
     }
 
     struct Example: Sendable {
@@ -46,6 +56,34 @@ struct Definition: Sendable {
     let pinyin: String?
     let senses: [Sense]
     let examples: [Example]
+    let webTranslations: [String]
+
+    /// 汉英词条优先使用词典读音，未标注时用系统中文分词器按词注音。
+    static func chinese(word: String, pinyin: String?, senses: [Sense], examples: [Example], webTranslations: [String] = []) -> Self {
+        let reading = pinyin?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self(word: word, pronunciations: [], pinyin: reading?.isEmpty == false ? reading : systemPinyin(word),
+                    senses: senses, examples: examples, webTranslations: webTranslations)
+    }
+
+    private static func systemPinyin(_ word: String) -> String? {
+        guard word.range(of: #"^\p{Han}+$"#, options: .regularExpression) != nil else { return nil }
+        let text = word as CFString
+        let tokenizer = CFStringTokenizerCreate(nil, text, CFRangeMake(0, CFStringGetLength(text)),
+                                                kCFStringTokenizerUnitWord, Locale(identifier: "zh-Hans") as CFLocale)
+        var readings: [String] = []
+        while !CFStringTokenizerAdvanceToNextToken(tokenizer).isEmpty {
+            guard let reading = CFStringTokenizerCopyCurrentTokenAttribute(tokenizer, kCFStringTokenizerAttributeLatinTranscription) as? String else { return nil }
+            readings.append(reading)
+        }
+        guard !readings.isEmpty else { return nil }
+        let joined = readings.joined(separator: " ")
+        // 系统分词有时会连写多个音节。逐字转写的读音一致时，采用带空格的写法。
+        if let spaced = word.applyingTransform(.mandarinToLatin, reverse: false),
+           spaced.filter({ !$0.isWhitespace }) == joined.filter({ !$0.isWhitespace }) {
+            return spaced
+        }
+        return joined
+    }
 }
 
 struct TextTranslation: Sendable {

@@ -30,22 +30,48 @@ struct YoudaoClient: Sendable {
     func lookup(_ query: String) async throws -> LookupResult? {
         // 接口按单行处理查询，界面仍保留用户原文的段落。
         let requestText = query.split(whereSeparator: \.isNewline).joined(separator: " ")
-        let response = try await request(
+        let isChineseTerm = query.range(of: #"^\p{Han}+$"#, options: .regularExpression) != nil
+        if isChineseTerm, LookupIntent(query) != .passage {
+            // 完整汉英词典包含带调拼音、逐条回译和网络释义；未收录的输入继续查简明词典或整句翻译。
+            let entry = try? await request(
+                "jsonapi",
+                parameters: ["q": query, "dicts": #"{"count":4,"dicts":[["ce","ce_new","web_trans","blng_sents_part"]]}"#],
+                as: YoudaoChineseEntry.self
+            )
+            try Task.checkCancellation()
+            if let definition = entry?.definition(for: query, audioURL: englishAudioURL) {
+                return .definition(definition)
+            }
+        }
+        let response: LookupResponse
+        do {
+            response = try await dictionaryResponse(for: requestText)
+        } catch is DecodingError where isChineseTerm {
+            return try await exactSuggestedDefinition(for: query)
+        }
+        if response.code != nil { throw URLError(.badServerResponse) }
+        if isChineseTerm, let input = response.input, input != query {
+            return try await exactSuggestedDefinition(for: query)
+        }
+
+        return lookupResult(from: response, query: query)
+    }
+
+    private func dictionaryResponse(for text: String) async throws -> LookupResponse {
+        try await request(
             "jsonapi_s",
             parameters: [
-                "q": requestText,
+                "q": text,
                 "doctype": "json",
                 "jsonversion": "4",
                 "dicts": #"{"count":4,"dicts":[["ec","ce","blng_sents_part","fanyi"]]}"#,
             ],
             as: LookupResponse.self
         )
-        if response.code != nil { throw URLError(.badServerResponse) }
+    }
 
-        let examples = response.examples?.pairs.prefix(3).compactMap { pair -> Definition.Example? in
-            guard let sentence = pair.sentence, !sentence.isEmpty else { return nil }
-            return Definition.Example(sentence: sentence, translation: pair.translation)
-        } ?? []
+    private func lookupResult(from response: LookupResponse, query: String) -> LookupResult? {
+        let examples = response.examples?.examples ?? []
 
         if let word = response.ec?.word, let senses = word.senses, !senses.isEmpty {
             let headword = word.headword ?? query
@@ -56,16 +82,18 @@ struct YoudaoClient: Sendable {
                     pronunciation(.american, phonetic: word.usPhonetic, speech: word.usSpeech, word: headword),
                 ].compactMap { $0 },
                 pinyin: nil,
-                senses: senses.map { Definition.Sense(partOfSpeech: $0.partOfSpeech, translation: $0.translation) },
-                examples: examples
+                senses: senses.map { Definition.Sense(partOfSpeech: $0.partOfSpeech, translation: $0.translation, audioURL: nil) },
+                examples: examples,
+                webTranslations: []
             ))
         }
         if let word = response.ce?.word, let senses = word.senses, !senses.isEmpty {
-            return .definition(Definition(
+            return .definition(.chinese(
                 word: word.headword ?? query,
-                pronunciations: [],
                 pinyin: word.pinyin,
-                senses: senses.map { Definition.Sense(partOfSpeech: nil, translation: $0.translation) },
+                senses: senses.map { sense in
+                    Definition.Sense(partOfSpeech: nil, translation: sense.translation, audioURL: voiceURL(sense.voice), gloss: sense.gloss)
+                },
                 examples: examples
             ))
         }
@@ -73,6 +101,28 @@ struct YoudaoClient: Sendable {
             return .translation(TextTranslation(source: query, translation: translation.text))
         }
         return nil
+    }
+
+    /// 词典返回其他词条或结构异常时，只使用与中文原词完全相同的候选。
+    private func exactSuggestedDefinition(for query: String) async throws -> LookupResult? {
+        try Task.checkCancellation()
+        guard let suggestion = try await suggestions(for: query).first(where: { $0.entry == query }) else { return nil }
+        let terms = suggestion.explain.components(separatedBy: CharacterSet(charactersIn: ";；"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !terms.isEmpty else { return nil }
+        let senses = terms.map { term in
+            let isEnglish = term.range(of: #"^\p{Latin}[\p{Latin}\p{M}\d '’.-]*$"#, options: .regularExpression) != nil
+            let audioURL = isEnglish ? url("dictvoice", parameters: ["audio": term, "type": "2"]) : nil
+            return Definition.Sense(partOfSpeech: nil, translation: term, audioURL: audioURL)
+        }
+        return .definition(.chinese(word: query, pinyin: nil, senses: senses, examples: []))
+    }
+
+    private func englishAudioURL(_ text: String) -> URL? {
+        guard text.range(of: #"\p{Latin}"#, options: .regularExpression) != nil,
+              text.range(of: #"\p{Han}"#, options: .regularExpression) == nil else { return nil }
+        return url("dictvoice", parameters: ["audio": text, "type": "2"])
     }
 
     /// 有道用词头和口音类型定位音频，接口未提供对应发音时只显示音标。
@@ -87,6 +137,19 @@ struct YoudaoClient: Sendable {
             ? url("dictvoice", parameters: ["audio": word, "type": String(accent.rawValue)])
             : nil
         return Definition.Pronunciation(accent: accent, phonetic: phonetic, audioURL: audioURL)
+    }
+
+    /// 汉英词条的 voice 是表单编码的发音参数，例如 how+do+you+do&type=2。
+    private func voiceURL(_ voice: String?) -> URL? {
+        guard let voice, !voice.isEmpty else { return nil }
+        let query = voice.replacingOccurrences(of: "+", with: "%20")
+        guard let items = URLComponents(string: "?audio=" + query)?.queryItems,
+              let text = items.first?.value, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        var parameters = ["audio": text]
+        for item in items.dropFirst() where item.name == "type" || item.name == "le" {
+            parameters[item.name] = item.value
+        }
+        return url("dictvoice", parameters: parameters)
     }
 
     /// 请求 JSON，并将 HTTP 错误和协议错误交由调用者显示。
@@ -109,7 +172,7 @@ struct YoudaoClient: Sendable {
         components.scheme = "https"
         components.host = "dict.youdao.com"
         components.path = "/" + path
-        components.queryItems = parameters.map { URLQueryItem(name: $0.key, value: $0.value) }
+        components.queryItems = parameters.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url
     }
@@ -164,8 +227,14 @@ private struct LookupResponse: Decodable {
     struct ChineseWord: Decodable {
         struct Sense: Decodable {
             let translation: String
+            let voice: String?
+            let gloss: String?
 
-            enum CodingKeys: String, CodingKey { case translation = "#text" }
+            enum CodingKeys: String, CodingKey {
+                case translation = "#text"
+                case voice
+                case gloss = "#tran"
+            }
         }
 
         let headword: String?
@@ -179,22 +248,6 @@ private struct LookupResponse: Decodable {
         }
     }
 
-    struct Examples: Decodable {
-        struct Pair: Decodable {
-            let sentence: String?
-            let translation: String?
-
-            enum CodingKeys: String, CodingKey {
-                case sentence
-                case translation = "sentence-translation"
-            }
-        }
-
-        let pairs: [Pair]
-
-        enum CodingKeys: String, CodingKey { case pairs = "sentence-pair" }
-    }
-
     struct Translation: Decodable {
         let text: String
 
@@ -203,13 +256,37 @@ private struct LookupResponse: Decodable {
 
     let ec: Dictionary<EnglishWord>?
     let ce: Dictionary<ChineseWord>?
-    let examples: Examples?
+    let input: String?
+    let examples: YoudaoExamples?
     let translation: Translation?
     let code: Int?
 
     enum CodingKeys: String, CodingKey {
-        case ec, ce, code
+        case ec, ce, code, input
         case examples = "blng_sents_part"
         case translation = "fanyi"
+    }
+}
+
+/// 两种词典接口使用相同的双语例句格式。
+struct YoudaoExamples: Decodable {
+    private struct Pair: Decodable {
+        let sentence: String?
+        let translation: String?
+
+        enum CodingKeys: String, CodingKey {
+            case sentence
+            case translation = "sentence-translation"
+        }
+    }
+
+    private let pairs: [Pair]
+    private enum CodingKeys: String, CodingKey { case pairs = "sentence-pair" }
+
+    var examples: [Definition.Example] {
+        pairs.prefix(3).compactMap { pair in
+            guard let sentence = pair.sentence, !sentence.isEmpty else { return nil }
+            return .init(sentence: sentence, translation: pair.translation)
+        }
     }
 }

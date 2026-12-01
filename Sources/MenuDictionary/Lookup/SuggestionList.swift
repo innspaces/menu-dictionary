@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 显示带单行简义的候选，使用冷蓝色标记键盘选中项。
 struct SuggestionList: View {
-    static let rowHeight: CGFloat = 34
+    static let rowHeight: CGFloat = 40
 
     let entries: [Suggestion]
     let selectedIndex: Int?
@@ -17,12 +17,12 @@ struct SuggestionList: View {
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(suggestion.entry)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .layoutPriority(1)
                         Text(suggestion.explain)
-                            .font(.system(size: 12))
+                            .font(.system(size: 14))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)

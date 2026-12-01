@@ -3,55 +3,58 @@ import SwiftUI
 /// 在同一滚动区域显示词头、英美发音、释义和双语例句。
 struct DefinitionView: View {
     let definition: Definition
-    let showsHeadword: Bool
-    @State private var hoveredAccent: Definition.Pronunciation.Accent?
+    let isReadingWindow: Bool
     @State private var playback = PronunciationPlayer()
+    private var bodySize: CGFloat { isReadingWindow ? 17 : 16 }
+    private let secondarySize: CGFloat = 15
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                if showsHeadword {
+                if isReadingWindow {
                     Text(definition.word)
                         .font(.system(size: 24, weight: .semibold))
                         .textSelection(.enabled)
                 }
 
                 if !definition.pronunciations.isEmpty {
-                    HStack(spacing: 14) {
-                        ForEach(definition.pronunciations) { pronunciation in
-                            pronunciationView(pronunciation)
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { pronunciations }
+                            .fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 2) { pronunciations }
                     }
-                    .font(.system(size: 12))
+                    .font(.system(size: 15))
                     .foregroundStyle(.secondary)
                 }
                 if let pinyin = definition.pinyin, !pinyin.isEmpty {
-                    Text(pinyin)
-                        .font(.system(size: 12))
+                    Text("/ \(pinyin) /")
+                        .font(.system(size: secondarySize))
                         .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .accessibilityLabel("拼音 \(pinyin)")
                 }
                 if let errorMessage = playback.errorMessage {
                     Text(errorMessage)
-                        .font(.system(size: 12))
+                        .font(.system(size: secondarySize))
                         .foregroundStyle(.secondary)
                 }
 
-                MenuSeparator()
+                if definition.pinyin == nil && !definition.pronunciations.isEmpty {
+                    MenuSeparator()
+                }
 
                 ForEach(Array(definition.senses.enumerated()), id: \.offset) { _, sense in
+                    senseRow(sense)
+                }
+
+                if !definition.webTranslations.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let partOfSpeech = sense.partOfSpeech, !partOfSpeech.isEmpty {
-                            Text(partOfSpeech)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 31, alignment: .leading)
-                        }
-                        Text(sense.translation)
-                            .font(.system(size: 13))
-                            .lineSpacing(3)
+                        Text("网络").foregroundStyle(.secondary)
+                            .fixedSize()
+                        Text(definition.webTranslations.joined(separator: " · "))
                             .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .font(.system(size: secondarySize))
                 }
 
                 if !definition.examples.isEmpty {
@@ -67,30 +70,52 @@ struct DefinitionView: View {
         .onDisappear { playback.stop() }
     }
 
-    /// 音标旁的按钮播放有道提供的对应口音。
-    private func pronunciationView(_ pronunciation: Definition.Pronunciation) -> some View {
-        HStack(spacing: 4) {
-            if let phonetic = pronunciation.phonetic, !phonetic.isEmpty {
-                Text("\(pronunciation.accent.title) /\(phonetic)/")
-            } else {
-                Text(pronunciation.accent.title)
-            }
-            if let url = pronunciation.audioURL {
-                let label = "播放\(pronunciation.accent.title)式发音"
-                Button {
-                    playback.play(url)
-                } label: {
-                    let hovered = hoveredAccent == pronunciation.accent
-                    TablerIcon.volume.sized(15)
-                        .foregroundStyle(hovered ? AppTheme.accent : .secondary)
-                        .frame(width: 26, height: 24)
-                        .background(AppTheme.accent.opacity(hovered ? 0.14 : 0), in: .rect(cornerRadius: 6))
-                        .contentShape(.rect)
+    /// 汉英译词与播放按钮同排，中文补充释义另起一行。
+    private func senseRow(_ sense: Definition.Sense) -> some View {
+        let isTranslatedTerm = definition.pinyin != nil || sense.audioURL != nil || sense.gloss != nil
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let partOfSpeech = sense.partOfSpeech, !partOfSpeech.isEmpty {
+                    Text(partOfSpeech)
+                        .font(.system(size: isReadingWindow ? 14 : 13, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 31, alignment: .leading)
                 }
-                .buttonStyle(.plain)
-                .onHover { inside in hoveredAccent = inside ? pronunciation.accent : nil }
-                .help(label)
-                .accessibilityLabel(label)
+                HStack(spacing: PronunciationButton.textSpacing) {
+                    Text(sense.translation)
+                        .font(isTranslatedTerm ? .system(size: 19, weight: .semibold) : .system(size: bodySize))
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let url = sense.audioURL {
+                        PronunciationButton(label: "播放 \(sense.translation) 的发音", url: url, playback: playback)
+                    }
+                }
+            }
+            if let gloss = sense.gloss {
+                Text(gloss)
+                    .font(.system(size: secondarySize))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// 音标旁的按钮播放有道提供的对应口音。
+    private var pronunciations: some View {
+        ForEach(definition.pronunciations) { pronunciation in
+            HStack(spacing: PronunciationButton.textSpacing) {
+                if let phonetic = pronunciation.phonetic, !phonetic.isEmpty {
+                    Text("\(pronunciation.accent.title) /\(phonetic)/")
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(pronunciation.accent.title)
+                }
+                if let url = pronunciation.audioURL {
+                    PronunciationButton(label: "播放\(pronunciation.accent.title)式发音", url: url, playback: playback)
+                }
             }
         }
     }
@@ -98,21 +123,35 @@ struct DefinitionView: View {
     /// 将例句原文和译文按组显示，保留文本选择能力。
     private var examples: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("例句")
-                .font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 8) {
+                Capsule()
+                    .fill(AppTheme.accent)
+                    .frame(width: 4, height: bodySize)
+                    .accessibilityHidden(true)
+                Text("例句")
+                    .font(.system(size: bodySize, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
             ForEach(Array(definition.examples.enumerated()), id: \.offset) { _, example in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(example.sentence)
-                        .font(.system(size: 13, weight: .medium))
-                    if let translation = example.translation, !translation.isEmpty {
-                        Text(translation)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 8) {
+                    Circle()
+                        .fill(AppTheme.accent)
+                        .frame(width: 5, height: 5)
+                        .padding(.top, bodySize * 0.45)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(example.sentence)
+                            .font(.system(size: bodySize, weight: .medium))
+                        if let translation = example.translation, !translation.isEmpty {
+                            Text(translation)
+                                .font(.system(size: secondarySize))
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
