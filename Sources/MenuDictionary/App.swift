@@ -8,6 +8,7 @@ struct MenuDictionaryApp {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        LegacyPreferences.migrateIfNeeded()
         let controller = MenuBarController()
         app.delegate = controller
         withExtendedLifetime(controller) { app.run() }

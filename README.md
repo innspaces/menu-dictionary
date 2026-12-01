@@ -20,6 +20,8 @@ macOS 26 菜单栏词典。点击菜单栏的书本图标，输入单词查看�
 
 从 [GitHub Releases](https://github.com/innspaces/menu-dictionary/releases/latest) 下载适用于 Apple 芯片、macOS 26 及以上的 DMG。将轻词拖入「应用程序」并从那里启动。0.8 用户需要手动安装一次带更新器的版本。
 
+从 0.9.4 起，轻词的应用标识为 `com.qingci`。0.9.3 用户可以在「查看版本信息」里直接升级。首次启动新版会迁移外观、上次输入、主窗口尺寸和自动更新偏好。此前开启了「登录时启动」的用户，请在升级后确认该开关的状态。
+
 打开菜单栏的「查看版本信息」会立即检查更新。已是最新版时，窗口内显示绿色提示；发现新版时，自动弹出安装确认。窗口里的「自动检查更新」控制后台定期检查，默认开启。轻词运行时会下载签名的新版，通常在退出时安装。
 
 发布时把新版本的标签（如 `v0.9.1`）推到 GitHub。Actions 从标签取版本号，生成递增的构建号，打包并签名，然后把 DMG 和 `appcast.xml` 一起发布到 Releases。应用通过稳定的 latest 地址读取清单，通过具体版本的地址下载镜像。签名使用仓库 Actions Secret `SPARKLE_PRIVATE_KEY`，对应的公钥在 `Info.plist` 中。本机签名私钥存于钥匙串的 `innspaces.menu-dictionary` 账户。
