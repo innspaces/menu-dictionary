@@ -54,7 +54,23 @@ struct YoudaoClient: Sendable {
             return try await exactSuggestedDefinition(for: query)
         }
 
+        if let echo = response.translation?.input ?? response.input, echo != requestText,
+           LookupIntent(query) == .passage { return nil }
         return lookupResult(from: response, query: query)
+    }
+
+    /// 单句对照只读取翻译字段，并核对接口回显，避免将纠错或其他词条当作译文。
+    func sentenceTranslation(for text: String) async throws -> String? {
+        let query = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let response: SentenceResponse = try await request(
+            "jsonapi_s",
+            parameters: ["q": query, "doctype": "json", "jsonversion": "4",
+                         "dicts": #"{"count":4,"dicts":[["fanyi"]]}"#],
+            as: SentenceResponse.self
+        )
+        guard let answer = response.fanyi, (answer.input ?? response.input) == query,
+              !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return answer.text
     }
 
     private func dictionaryResponse(for text: String) async throws -> LookupResponse {
@@ -191,6 +207,11 @@ private struct SuggestionResponse: Decodable {
     let data: Payload?
 }
 
+private struct SentenceResponse: Decodable {
+    let input: String?
+    let fanyi: LookupResponse.Translation?
+}
+
 private struct LookupResponse: Decodable {
     struct Dictionary<Word: Decodable>: Decodable {
         let word: Word?
@@ -249,9 +270,13 @@ private struct LookupResponse: Decodable {
     }
 
     struct Translation: Decodable {
+        let input: String?
         let text: String
 
-        enum CodingKeys: String, CodingKey { case text = "tran" }
+        enum CodingKeys: String, CodingKey {
+            case input
+            case text = "tran"
+        }
     }
 
     let ec: Dictionary<EnglishWord>?

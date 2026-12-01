@@ -4,6 +4,9 @@ import SwiftUI
 struct LookupDetailView: View {
     let model: LookupModel
     @State private var draft: String
+    @State private var hoveredOffset: Int?
+    @State private var caretOffset: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var editorFocused: Bool
     @Environment(\.displayScale) private var scale
 
@@ -16,8 +19,25 @@ struct LookupDetailView: View {
         draft.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var visibleResultKey: String? {
+        guard !trimmedDraft.isEmpty, case .result = model.content else { return nil }
+        return model.resultQuery
+    }
+
+    /// 指针在同一句内移动时保持同一标识，避免整块阅读区按字形刷新。
+    private var locateSentence: (Int?) -> Int? {
+        guard case .result(.translation(let result)) = model.content, result.source == trimmedDraft,
+              let start = draft.firstIndex(where: { !$0.isWhitespace }) else { return { _ in nil } }
+        let leadingLength = start.utf16Offset(in: draft)
+        return { offset in
+            guard let offset else { return nil }
+            return result.alignment.sentence(at: offset - leadingLength)?.range.location
+        }
+    }
+
     var body: some View {
         GeometryReader { area in
+            let locate = locateSentence
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 12) {
                     TranslationHeading(title: "原文", icon: .alignLeft)
@@ -26,7 +46,9 @@ struct LookupDetailView: View {
                     SourceTextEditor(
                         text: $draft,
                         focus: $editorFocused,
-                        maximumHeight: min(172, area.size.height * 0.34)
+                        maximumHeight: min(172, area.size.height * 0.34),
+                        onHover: { hoveredOffset = locate($0) },
+                        onCaret: { caretOffset = locate($0) }
                     )
                     .padding(.horizontal, -5)
 
@@ -40,7 +62,7 @@ struct LookupDetailView: View {
                         .buttonStyle(.bordered)
                         .disabled(draft.isEmpty)
 
-                        Button("查询") { model.lookUp(trimmedDraft) }
+                        Button("查询") { model.lookUp(trimmedDraft, retainResult: true) }
                             .buttonStyle(.borderedProminent)
                             .keyboardShortcut(.return, modifiers: .command)
                             .help("查询（⌘↩）")
@@ -60,7 +82,15 @@ struct LookupDetailView: View {
 
                 ZStack(alignment: .topLeading) {
                     Color.clear
-                    if !trimmedDraft.isEmpty, model.query == trimmedDraft, model.hasDisplayContent {
+                    if let key = visibleResultKey {
+                        let current = key == trimmedDraft
+                        LookupResponseView(model: model, isReadingWindow: true, sourceOffset: current ? hoveredOffset ?? caretOffset : nil)
+                            .id(key)
+                            .disabled(!current)
+                            .allowsHitTesting(current)
+                            .accessibilityHidden(!current)
+                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity))
+                    } else if !trimmedDraft.isEmpty, model.query == trimmedDraft, model.hasDisplayContent {
                         LookupResponseView(model: model, isReadingWindow: true)
                     } else {
                         TranslationHeading(title: "译文", icon: .language)
@@ -68,6 +98,7 @@ struct LookupDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .animation(reduceMotion || trimmedDraft.isEmpty ? nil : .easeOut(duration: 0.17), value: visibleResultKey)
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -79,6 +110,8 @@ struct LookupDetailView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { if draft.isEmpty { editorFocused = true } }
         .onChange(of: trimmedDraft) { _, text in
+            hoveredOffset = nil
+            caretOffset = nil
             model.editMainWindowQuery(text) {
                 (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
             }

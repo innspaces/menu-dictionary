@@ -15,5 +15,6 @@ let package = Package(
             resources: [.copy("Resources/Tabler")],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
+        .testTarget(name: "MenuDictionaryTests", dependencies: ["MenuDictionary"]),
     ]
 )

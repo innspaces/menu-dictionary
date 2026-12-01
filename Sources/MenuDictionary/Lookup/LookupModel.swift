@@ -25,6 +25,7 @@ final class LookupModel {
     }
 
     private(set) var query: String
+    private(set) var resultQuery: String?
     private(set) var content: Content = .menu
     private(set) var selectedIndex: Int?
     @ObservationIgnored private let onOpenPassage: (LookupModel, String) -> Void
@@ -82,10 +83,19 @@ final class LookupModel {
     func editMainWindowQuery(_ text: String, isComposing: @escaping @MainActor () -> Bool) {
         guard query != text else { return }
         query = text
-        content = .idle
         guard !text.isEmpty else {
+            content = .idle
+            resultQuery = nil
             cancel()
             return
+        }
+        if case .result = content {
+            if resultQuery == text {
+                cancel()
+                return
+            }
+        } else {
+            content = .idle
         }
         load(.lookup(text, openIfTranslated: false), afterTyping: isComposing)
     }
@@ -126,15 +136,19 @@ final class LookupModel {
     }
 
     /// 提交词条或文本。将已有预览带入独立窗口时直接沿用结果。
-    func lookUp(_ text: String, openIfTranslated: Bool = false) {
-        if query == text, task == nil, case .result(let result) = content {
+    func lookUp(_ text: String, openIfTranslated: Bool = false, retainResult: Bool = false) {
+        if resultQuery == text, query == text, task == nil, case .result(let result) = content {
             if openIfTranslated, case .translation = result { onOpenPassage(self, text) }
             return
         }
         query = text
         // 词条到达前保留候选画面，避免输入框下方先出现一帧空白。
-        if content.suggestions == nil { content = .idle }
+        if content.suggestions == nil && !retainResult { content = .idle }
         load(.lookup(text, openIfTranslated: openIfTranslated))
+    }
+
+    func sentenceTranslation(_ text: String) async throws -> String? {
+        try await client.sentenceTranslation(for: text)
     }
 
     /// 按出错前的查询方式重试。
@@ -183,19 +197,24 @@ final class LookupModel {
                     result = lookup.map(Content.result) ?? .empty("没有找到释义或译文")
                 }
                 try Task.checkCancellation()
-                self?.finish(with: result)
+                self?.finish(with: result, request: request)
                 if case .lookup(let text, true) = request, case .result(.translation) = result, let self {
                     self.onOpenPassage(self, text)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.finish(with: .failed(request))
+                self?.finish(with: .failed(request), request: request)
             }
         }
     }
 
     /// 结束请求并一次性提交可见结果，避免请求过程触发布局变化。
-    private func finish(with content: Content) {
+    private func finish(with content: Content, request: Request) {
+        if case .lookup(let query, _) = request, case .result = content {
+            resultQuery = query
+        } else {
+            resultQuery = nil
+        }
         task = nil
         fetching = nil
         self.content = content

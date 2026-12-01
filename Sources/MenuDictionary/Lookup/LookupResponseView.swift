@@ -3,15 +3,24 @@ import SwiftUI
 /// 两个窗口共享词条、译文和错误操作，自动适应所在容器的阅读宽度。
 struct LookupResponseView: View {
     let model: LookupModel
-    var isReadingWindow = false
+    let content: LookupModel.Content
+    var isReadingWindow: Bool
+    var sourceOffset: Int?
+
+    init(model: LookupModel, isReadingWindow: Bool = false, sourceOffset: Int? = nil) {
+        self.model = model
+        self.content = model.content
+        self.isReadingWindow = isReadingWindow
+        self.sourceOffset = sourceOffset
+    }
 
     var body: some View {
-        switch model.content {
+        switch content {
         case .result(.definition(let definition)):
             DefinitionView(definition: definition, isReadingWindow: isReadingWindow)
                 .id(definition.word)
         case .result(.translation(let translation)):
-            TextTranslationView(result: translation, isReadingWindow: isReadingWindow)
+            TextTranslationView(result: translation, isReadingWindow: isReadingWindow, sourceOffset: sourceOffset, translate: model.sentenceTranslation)
                 .id(translation.source)
         case .empty(let message):
             Text(message)

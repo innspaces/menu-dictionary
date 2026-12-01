@@ -133,26 +133,45 @@ struct DefinitionView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             ForEach(Array(definition.examples.enumerated()), id: \.offset) { _, example in
-                HStack(alignment: .top, spacing: 8) {
-                    Circle()
-                        .fill(AppTheme.accent)
-                        .frame(width: 5, height: 5)
-                        .padding(.top, bodySize * 0.45)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(example.sentence)
-                            .font(.system(size: bodySize, weight: .medium))
-                        if let translation = example.translation, !translation.isEmpty {
-                            Text(translation)
-                                .font(.system(size: secondarySize))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
+                ExampleRow(example: example, bodySize: bodySize, secondarySize: secondarySize, isReadingWindow: isReadingWindow)
             }
         }
+    }
+}
+
+private struct ExampleRow: View {
+    let example: Definition.Example
+    let bodySize: CGFloat
+    let secondarySize: CGFloat
+    let isReadingWindow: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Capsule()
+                .fill(AppTheme.accent)
+                .frame(width: hovered ? 3 : 5, height: hovered ? bodySize : 5)
+                .frame(width: 5, height: bodySize * 1.2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(example.sentence).font(.system(size: bodySize, weight: .medium))
+                if let translation = example.translation, !translation.isEmpty {
+                    Text(translation).font(.system(size: secondarySize)).foregroundStyle(.secondary)
+                }
+            }
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if hovered {
+                RoundedRectangle(cornerRadius: 6).fill(AppTheme.accent.opacity(0.08)).padding(-4)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { if isReadingWindow { hovered = $0 } }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
     }
 }

@@ -89,4 +89,11 @@ struct Definition: Sendable {
 struct TextTranslation: Sendable {
     let source: String
     let translation: String
+    let alignment: SentenceAlignment
+
+    init(source: String, translation: String) {
+        self.source = source
+        self.translation = translation
+        alignment = SentenceAlignment(source: source, translation: translation)
+    }
 }
