@@ -22,6 +22,7 @@ struct LookupView: View {
             LookupSearchField(
                 query: Binding(get: { model.query }, set: { model.updateQuery($0) }),
                 focus: $searchFocused,
+                historySelectionRevision: model.historySelectionRevision,
                 onSubmit: model.submit
             )
             .fixedSize(horizontal: false, vertical: true)

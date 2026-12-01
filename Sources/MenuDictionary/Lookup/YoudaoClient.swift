@@ -4,8 +4,7 @@ import Foundation
 struct YoudaoClient: Sendable {
     private let session: URLSession
 
-    init() {
-        let configuration = URLSessionConfiguration.ephemeral
+    init(configuration: URLSessionConfiguration = .ephemeral) {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 8
         configuration.timeoutIntervalForResource = 12

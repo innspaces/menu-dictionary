@@ -6,6 +6,7 @@ struct LookupSearchField: View {
 
     @Binding var query: String
     let focus: FocusState<Bool>.Binding
+    let historySelectionRevision: Int
     let onSubmit: () -> Void
     @State private var selection: TextSelection?
     @State private var selectOnFirstFocus = true
@@ -27,7 +28,12 @@ struct LookupSearchField: View {
                     selectOnFirstFocus = false
                     if !query.isEmpty { selection = TextSelection(range: query.startIndex..<query.endIndex) }
                 }
+                .onChange(of: historySelectionRevision) {
+                    focus.wrappedValue = true
+                    selection = TextSelection(range: query.startIndex..<query.endIndex)
+                }
                 .onSubmit { onSubmit() }
+                .help("在菜单或词条详情按 ↑ 回看最近查过的词，按 ↓ 返回")
                 .accessibilityIdentifier("dictionary.search")
 
             if !query.isEmpty {
