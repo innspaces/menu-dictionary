@@ -4,6 +4,7 @@ import SwiftUI
 /// 管理可重复打开的详情窗口。每次从面板接手独立会话，关闭时释放视图与请求。
 @MainActor
 final class LookupDetailWindow: NSObject, NSWindowDelegate {
+    private static let minimumContentSize = NSSize(width: 520, height: 400)
     private var window: NSWindow?
     private var model: LookupModel?
 
@@ -27,8 +28,11 @@ final class LookupDetailWindow: NSObject, NSWindowDelegate {
         self.model = model
         let window = self.window ?? makeWindow()
         self.window = window
-        let host = NSHostingView(rootView: LookupDetailView(model: model))
-        host.sizingOptions = []
+        // SwiftUI 装入或替换内容时也会更新窗口尺寸约束。
+        let minimum = Self.minimumContentSize
+        let host = NSHostingView(rootView: LookupDetailView(model: model)
+            .frame(minWidth: minimum.width, minHeight: minimum.height))
+        host.sizingOptions = [.minSize]
         window.contentView = host
         bringForward(window)
     }
@@ -51,11 +55,22 @@ final class LookupDetailWindow: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.contentMinSize = NSSize(width: 440, height: 360)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("LookupDetail")
+        window.contentMinSize = Self.minimumContentSize
+
+        // 只修正过小的旧尺寸，保留左上角，并在原显示器内腾出扩窗所需的空间。
+        var frame = window.frame
+        let minimum = window.minSize
+        if frame.width < minimum.width || frame.height < minimum.height {
+            let top = frame.maxY
+            frame.size.width = max(frame.width, minimum.width)
+            frame.size.height = max(frame.height, minimum.height)
+            frame.origin.y = top - frame.height
+            window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: false)
+        }
         return window
     }
 
