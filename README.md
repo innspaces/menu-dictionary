@@ -10,7 +10,7 @@ macOS 26 菜单栏词典。点击菜单栏的书本图标，输入单词查看�
 ./scripts/build-app.sh --open
 ```
 
-应用位于 `dist/轻词.app`。轻词使用有道网页接口的 `suggest` 获取联想，`jsonapi_s` 获取词条、例句和译文，点击发音按钮时使用 `dictvoice` 读取对应音频。
+应用位于 `dist/轻词.app`。轻词使用有道的 `suggest` 获取联想，`jsonapi` 获取汉英词条的拼音、释义和例句，`jsonapi_s` 获取简明词条和整句译文。点击发音按钮时通过 `dictvoice` 播放对应音频。
 
 安装构建工具 uv 后，运行 `./scripts/package-dmg.sh` 即可生成带版本号和架构的本机安装镜像。脚本通过 uvx 调用固定版本的 dmgbuild，把紧凑窗口和拖动指引写入镜像。打开 DMG，把轻词拖到 Applications，复制完成后从「应用程序」启动。这个脚本沿用本地开发签名。
 
@@ -20,11 +20,13 @@ macOS 26 菜单栏词典。点击菜单栏的书本图标，输入单词查看�
 
 从 [GitHub Releases](https://github.com/innspaces/menu-dictionary/releases/latest) 下载适用于 Apple 芯片、macOS 26 及以上的 DMG。将轻词拖入「应用程序」并从那里启动。0.8 用户需要手动安装一次带更新器的版本。
 
-打开菜单栏的「查看版本信息」会立即检查更新。窗口内用绿色文字确认已是最新版，发现新版时可点击「更新…」。窗口里的「自动检查更新」控制后台定期检查，默认开启。轻词运行时会下载签名的新版，通常在退出时安装。
+打开菜单栏的「查看版本信息」会立即检查更新。已是最新版时，窗口内显示绿色提示；发现新版时，自动弹出安装确认。窗口里的「自动检查更新」控制后台定期检查，默认开启。轻词运行时会下载签名的新版，通常在退出时安装。
 
 发布时把新版本的标签（如 `v0.9.1`）推到 GitHub。Actions 从标签取版本号，生成递增的构建号，打包并签名，然后把 DMG 和 `appcast.xml` 一起发布到 Releases。应用通过稳定的 latest 地址读取清单，通过具体版本的地址下载镜像。签名使用仓库 Actions Secret `SPARKLE_PRIVATE_KEY`，对应的公钥在 `Info.plist` 中。本机签名私钥存于钥匙串的 `innspaces.menu-dictionary` 账户。
 
 ## 源码结构
+
+Git 提交使用 Conventional Commits 格式，例如 `feat: 增加词条发音`、`fix: 修复窗口尺寸` 和 `chore(release): 发布新版本`。
 
 - `Platform/MenuBarPanel.swift` 管理窗口定位、玻璃外观、编辑快捷键和收起，接收 SwiftUI 内容。
 - `Platform/LookupDetailWindow.swift` 管理独立的详情窗口，接收菜单栏提交的查询。
