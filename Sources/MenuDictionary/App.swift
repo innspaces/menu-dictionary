@@ -80,6 +80,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate {
 
     /// 从访达再次打开应用时，优先聚焦正在使用的普通窗口。
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if detailWindow.reopenIfPresent() { return false }
         if flag, let window = sender.orderedWindows.first(where: { $0.isVisible && $0.canBecomeMain }) {
             window.makeKeyAndOrderFront(nil)
         } else if let button = statusItem.button {

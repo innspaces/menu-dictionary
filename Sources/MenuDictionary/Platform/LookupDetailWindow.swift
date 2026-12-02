@@ -15,12 +15,15 @@ final class LookupDetailWindow: NSObject, NSWindowDelegate {
 
     /// 菜单入口优先带回已有草稿，首次打开则提供空白编辑区。
     func showMainWindow(client: YoudaoClient) {
-        if let window {
-            bringForward(window)
-        } else {
-            let model = LookupModel(client: client) { _, _ in }
-            display(model)
-        }
+        guard !reopenIfPresent() else { return }
+        let model = LookupModel(client: client) { _, _ in }
+        display(model)
+    }
+
+    func reopenIfPresent() -> Bool {
+        guard let window else { return false }
+        bringForward(window)
+        return true
     }
 
     private func display(_ model: LookupModel) {
@@ -38,6 +41,8 @@ final class LookupDetailWindow: NSObject, NSWindowDelegate {
     }
 
     private func bringForward(_ window: NSWindow) {
+        // 主窗口打开期间，让 macOS 在 Dock 和应用切换器里显示轻词。
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -79,5 +84,6 @@ final class LookupDetailWindow: NSObject, NSWindowDelegate {
         model = nil
         window?.contentView = nil
         window = nil
+        NSApp.setActivationPolicy(.accessory)
     }
 }

@@ -47,7 +47,7 @@ struct PassageTranslationView: NSViewRepresentable {
         }
         context.coordinator.previous = highlight
         if let highlight {
-            storage.addAttribute(.backgroundColor, value: AppTheme.sentenceHighlight, range: highlight)
+            storage.addAttribute(.backgroundColor, value: AppTheme.translationHighlight, range: highlight)
         }
     }
 }

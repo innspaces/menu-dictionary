@@ -25,7 +25,7 @@ struct SourceHighlight: NSViewRepresentable {
         storage.beginEditing()
         storage.removeAttribute(.backgroundColor, range: full)
         if let valid {
-            storage.addAttribute(.backgroundColor, value: AppTheme.sentenceHighlight, range: valid)
+            storage.addAttribute(.backgroundColor, value: AppTheme.sourceHighlight, range: valid)
         }
         storage.endEditing()
         editor.typingAttributes.removeValue(forKey: .backgroundColor)
