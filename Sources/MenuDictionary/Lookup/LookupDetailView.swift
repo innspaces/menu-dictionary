@@ -47,7 +47,7 @@ struct LookupDetailView: View {
                         text: $draft,
                         focus: $editorFocused,
                         maximumHeight: min(172, area.size.height * 0.34),
-                        onHover: { hoveredOffset = locate($0) },
+                        onHover: { hoveredOffset = $0 },
                         onCaret: { caretOffset = locate($0) }
                     )
                     .padding(.horizontal, -5)
@@ -84,7 +84,7 @@ struct LookupDetailView: View {
                     Color.clear
                     if let key = visibleResultKey {
                         let current = key == trimmedDraft
-                        LookupResponseView(model: model, isReadingWindow: true, sourceOffset: current ? hoveredOffset ?? caretOffset : nil)
+                        LookupResponseView(model: model, isReadingWindow: true, sourceOffset: current ? locate(hoveredOffset) ?? caretOffset : nil)
                             .id(key)
                             .disabled(!current)
                             .allowsHitTesting(current)

@@ -7,6 +7,10 @@ struct SourceSentenceTracking: NSViewRepresentable {
 
     func makeNSView(context: Context) -> TrackingView { TrackingView() }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: TrackingView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
     func updateNSView(_ view: TrackingView, context: Context) { view.onHover = onHover }
 
     final class TrackingView: NSView {
@@ -15,6 +19,29 @@ struct SourceSentenceTracking: NSViewRepresentable {
         private weak var clip: NSClipView?
         private var area: NSTrackingArea?
         private var inside = false
+        private var movementMonitor: Any?
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let movementMonitor { NSEvent.removeMonitor(movementMonitor) }
+            movementMonitor = nil
+            super.viewWillMove(toWindow: newWindow)
+            guard let newWindow else { return }
+            newWindow.acceptsMouseMovedEvents = true
+            // 文本编辑器可以接走 mouseMoved；在当前窗口旁听，并将事件原样交回系统。
+            movementMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self, weak newWindow] event in
+                if let self, let newWindow, event.window === newWindow, newWindow.isKeyWindow {
+                    let point = event.locationInWindow
+                    if self.visibleRect.contains(self.convert(point, from: nil)) {
+                        self.inside = true
+                        self.update(at: point)
+                    } else if self.inside {
+                        self.inside = false
+                        self.onHover?(nil)
+                    }
+                }
+                return event
+            }
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -22,17 +49,12 @@ struct SourceSentenceTracking: NSViewRepresentable {
             super.updateTrackingAreas()
             if let area { removeTrackingArea(area) }
             let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
-                                       .mouseEnteredAndExited, .mouseMoved], owner: self, userInfo: nil)
+                                       .mouseEnteredAndExited], owner: self, userInfo: nil)
             addTrackingArea(area)
             self.area = area
         }
 
         override func mouseEntered(with event: NSEvent) {
-            inside = true
-            update(at: event.locationInWindow)
-        }
-
-        override func mouseMoved(with event: NSEvent) {
             inside = true
             update(at: event.locationInWindow)
         }

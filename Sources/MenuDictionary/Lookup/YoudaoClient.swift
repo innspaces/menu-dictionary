@@ -4,7 +4,8 @@ import Foundation
 struct YoudaoClient: Sendable {
     private let session: URLSession
 
-    init(configuration: URLSessionConfiguration = .ephemeral) {
+    init() {
+        let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 8
         configuration.timeoutIntervalForResource = 12
@@ -59,8 +60,7 @@ struct YoudaoClient: Sendable {
     }
 
     /// 单句对照只读取翻译字段，并核对接口回显，避免将纠错或其他词条当作译文。
-    func sentenceTranslation(for text: String) async throws -> String? {
-        let query = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+    func sentenceTranslation(for query: String) async throws -> String? {
         let response: SentenceResponse = try await request(
             "jsonapi_s",
             parameters: ["q": query, "doctype": "json", "jsonversion": "4",

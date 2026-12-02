@@ -3,6 +3,16 @@ import Testing
 @testable import MenuDictionary
 
 struct SentenceAlignmentTests {
+    @Test func contextualLinesMustIdentifyTheEntireTranslation() {
+        let mapping = SentenceAlignment(source: "he train leaves at nine. Please bring your ticket.", translation: "火车九点钟开。请带上你的票。")
+        #expect(mapping.lineSeparatedSource == "he train leaves at nine.\nPlease bring your ticket.")
+        let pairs = mapping.contextualMatches(lines: "火车九点钟开。\n请带上你的票。")
+        #expect(pairs?["he train leaves at nine."] == .inPassage(NSRange(location: 0, length: "火车九点钟开。".utf16.count)))
+        #expect(mapping.contextualMatches(lines: "火车九点钟开。请带上你的票。") == nil)
+        #expect(mapping.contextualMatches(lines: "火车九点钟开。\n火车九点钟开。") == nil)
+        #expect(mapping.contextualMatches(lines: "火车九点钟开。\n票已售完。") == nil)
+    }
+
     @Test func reorderedAndSplitTranslation() throws {
         let source = "Bring your ticket and leave now. See you tomorrow."
         let target = "明天见。带上票。现在走。"

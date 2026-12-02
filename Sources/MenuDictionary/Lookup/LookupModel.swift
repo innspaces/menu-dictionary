@@ -24,17 +24,6 @@ final class LookupModel {
         }
     }
 
-    private struct HistoryBrowse {
-        let initialQuery: String
-        let initialContent: Content
-        let words: [String]
-        var index = -1
-    }
-
-    private(set) var historySelectionRevision = 0
-    @ObservationIgnored private let history: LookupHistory
-    @ObservationIgnored private var historyBrowse: HistoryBrowse?
-
     private(set) var query: String
     private(set) var resultQuery: String?
     private(set) var content: Content = .menu
@@ -44,9 +33,8 @@ final class LookupModel {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var fetching: Request?
 
-    init(client: YoudaoClient, initialQuery: String = "", history: LookupHistory = LookupHistory(), onOpenPassage: @escaping (LookupModel, String) -> Void) {
+    init(client: YoudaoClient, initialQuery: String = "", onOpenPassage: @escaping (LookupModel, String) -> Void) {
         query = initialQuery
-        self.history = history
         self.onOpenPassage = onOpenPassage
         self.client = client
     }
@@ -58,8 +46,6 @@ final class LookupModel {
 
     /// 保留输入，仅清除结果、选中项和正在进行的查询。
     func showMenu() {
-        historyBrowse = nil
-        resultQuery = nil
         cancel()
         selectedIndex = nil
         content = .menu
@@ -76,7 +62,6 @@ final class LookupModel {
     func updateQuery(_ value: String) {
         // 原生编辑器在恢复选区时也会回写相同文本，此时仍停留在菜单。
         guard query != value else { return }
-        historyBrowse = nil
         query = value
         if value.isEmpty {
             showMenu()
@@ -97,7 +82,6 @@ final class LookupModel {
     /// 主窗口停笔半秒后查词或翻译。组字仍在进行时继续等待，清空则立即取消。
     func editMainWindowQuery(_ text: String, isComposing: @escaping @MainActor () -> Bool) {
         guard query != text else { return }
-        historyBrowse = nil
         query = text
         guard !text.isEmpty else {
             content = .idle
@@ -116,11 +100,9 @@ final class LookupModel {
         load(.lookup(text, openIfTranslated: false), afterTyping: isComposing)
     }
 
-    /// 显示联想时上下选择候选，菜单或已查到的词条则回看历史。
+    /// 移动候选高亮位置，仅在当前候选可操作时接管方向键。
     func moveSelection(by offset: Int) -> Bool {
-        guard historyBrowse == nil, task == nil, case .suggestions(let entries) = content, !entries.isEmpty else {
-            return browseHistory(by: offset)
-        }
+        guard task == nil, case .suggestions(let entries) = content, !entries.isEmpty else { return false }
         if let selectedIndex {
             self.selectedIndex = min(max(selectedIndex + offset, 0), entries.count - 1)
         } else {
@@ -129,46 +111,8 @@ final class LookupModel {
         return true
     }
 
-    /// 菜单或词条详情可以向上回看历史；向下走到起点时还原原来的输入和界面。
-    private func browseHistory(by offset: Int) -> Bool {
-        if historyBrowse == nil {
-            guard offset == -1, task == nil else { return false }
-            var words = history.words
-            switch content {
-            case .menu:
-                break
-            case .result(.definition) where resultQuery == query:
-                words.removeAll { $0.caseInsensitiveCompare(query) == .orderedSame }
-            default:
-                return false
-            }
-            guard !words.isEmpty else { return false }
-            historyBrowse = HistoryBrowse(initialQuery: query, initialContent: content, words: words)
-        }
-        guard var browse = historyBrowse else { return false }
-        let next = browse.index - offset
-        guard next < browse.words.count else { return true }
-        if next < 0 {
-            cancel()
-            historyBrowse = nil
-            query = browse.initialQuery
-            content = browse.initialContent
-            resultQuery = showsMenu ? nil : query
-        } else {
-            browse.index = next
-            historyBrowse = browse
-            lookUp(browse.words[next])
-        }
-        historySelectionRevision += 1
-        return true
-    }
-
     /// 方向键选中的词条始终留在弹层。提交原文时按词、句段或实际结果路由。
     func submit() {
-        if historyBrowse != nil {
-            historyBrowse = nil
-            if resultQuery == query, case .result(.definition) = content { history.record(query) }
-        }
         if task == nil, case .suggestions(let entries) = content, let selectedIndex {
             open(entries[selectedIndex])
             return
@@ -268,9 +212,6 @@ final class LookupModel {
     private func finish(with content: Content, request: Request) {
         if case .lookup(let query, _) = request, case .result = content {
             resultQuery = query
-            if historyBrowse == nil, case .result(.definition) = content {
-                history.record(query)
-            }
         } else {
             resultQuery = nil
         }

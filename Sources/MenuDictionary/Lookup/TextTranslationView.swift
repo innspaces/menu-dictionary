@@ -6,6 +6,7 @@ struct TextTranslationView: View {
     let sourceOffset: Int?
     let translate: (String) async throws -> String?
     @State private var matches: [String: SentenceAlignment.Match] = [:]
+    @State private var checkedLines = false
     @State private var unavailable: Int?
 
     private var sentence: PassageSentence? {
@@ -28,6 +29,11 @@ struct TextTranslationView: View {
                 TranslationHeading(title: "译文", icon: .language)
                     .font(isReadingWindow ? .headline : .system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
+                if let sentence, result.alignment.source.count > 1,
+                   let index = result.alignment.source.firstIndex(where: { $0.range == sentence.range }) {
+                    Text("原文第 \(index + 1) 句")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 CopyTranslationButton(text: result.translation, showsLabel: isReadingWindow)
             }
@@ -62,6 +68,15 @@ struct TextTranslationView: View {
             do {
                 // 短暂停留后才查询；掠过多句或换了原文会取消旧任务。
                 try await Task.sleep(for: .milliseconds(240))
+                if !checkedLines {
+                    let lines = try? await translate(result.alignment.lineSeparatedSource)
+                    try Task.checkCancellation()
+                    checkedLines = true
+                    if let lines, let pairs = result.alignment.contextualMatches(lines: lines) {
+                        matches = pairs
+                        return
+                    }
+                }
                 let translation = try await translate(sentence.text)
                 try Task.checkCancellation()
                 if let translation {

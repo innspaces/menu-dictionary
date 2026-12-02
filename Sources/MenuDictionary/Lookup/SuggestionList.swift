@@ -27,10 +27,7 @@ struct SuggestionList: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        TablerIcon.enter.sized(13)
-                            .foregroundStyle(.secondary)
-                            .opacity(isSelected ? 1 : 0)
-                            .accessibilityHidden(true)
+                        Color.clear.frame(width: 13, height: 13).accessibilityHidden(true)
                     }
                     .padding(.horizontal, 9)
                     .frame(height: Self.rowHeight)
@@ -45,6 +42,11 @@ struct SuggestionList: View {
                 RoundedRectangle(cornerRadius: 8)
                     .fill(AppTheme.accent.opacity(0.17))
                     .frame(height: Self.rowHeight)
+                    .overlay(alignment: .trailing) {
+                        TablerIcon.enter.sized(13)
+                            .foregroundStyle(.secondary)
+                            .padding(.trailing, 9)
+                    }
                     .offset(y: CGFloat(selectedIndex) * Self.rowHeight)
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2, extraBounce: 0), value: selectedIndex)
                     .allowsHitTesting(false)

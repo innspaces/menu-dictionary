@@ -65,6 +65,28 @@ struct SentenceAlignment: Sendable {
         return found.map(Match.inPassage) ?? separate
     }
 
+    /// 要求接口保留所有换行；每一行必须能在原译文中唯一定位，且合起来覆盖全文。
+    func contextualMatches(lines: String) -> [String: Match]? {
+        let translated = lines.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard translated.count == source.count else { return nil }
+        var matches: [String: Match] = [:]
+        var covered = IndexSet()
+        for (sentence, line) in zip(source, translated) {
+            let match = match(line, for: sentence)
+            guard case .inPassage(let range) = match else { return nil }
+            let indices = IndexSet(integersIn: range.location..<NSMaxRange(range))
+            guard covered.isDisjoint(with: indices) else { return nil }
+            covered.formUnion(indices)
+            matches[sentence.text] = match
+        }
+        guard target.allSatisfy({ covered.contains($0.range.location) }) else { return nil }
+        return matches
+    }
+
+    var lineSeparatedSource: String {
+        source.map { $0.text.split(whereSeparator: \.isNewline).joined(separator: " ") }.joined(separator: "\n")
+    }
+
     private static func key(_ text: String) -> String {
         // 保留大小写、词界和符号，避免把含义不同的相似译句标为对应句。
         text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace).joined(separator: " ")
