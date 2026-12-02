@@ -27,9 +27,9 @@ struct LookupResponseView: View {
                 .font(isReadingWindow ? .callout : .system(size: 14))
                 .foregroundStyle(.secondary)
                 .padding(8)
-        case .failed:
+        case .failed(_, let message):
             HStack {
-                Text("暂时无法连接有道")
+                Text(message)
                 Button("重试", action: model.retry)
                     .controlSize(.small)
             }

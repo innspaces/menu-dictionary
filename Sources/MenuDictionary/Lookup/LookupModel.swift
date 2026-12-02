@@ -16,7 +16,7 @@ final class LookupModel {
         case suggestions([Suggestion])
         case result(LookupResult)
         case empty(String)
-        case failed(Request)
+        case failed(Request, String)
 
         var suggestions: [Suggestion]? {
             if case .suggestions(let entries) = self { return entries }
@@ -154,7 +154,7 @@ final class LookupModel {
 
     /// 按出错前的查询方式重试。
     func retry() {
-        guard task == nil, case .failed(let request) = content else { return }
+        guard task == nil, case .failed(let request, _) = content else { return }
         load(request)
     }
 
@@ -204,7 +204,15 @@ final class LookupModel {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.finish(with: .failed(request), request: request)
+                let message: String
+                if error is DecodingError {
+                    message = "暂时无法解析有道返回的数据"
+                } else if (error as? URLError)?.code == .badServerResponse {
+                    message = "有道服务返回异常"
+                } else {
+                    message = "暂时无法连接有道"
+                }
+                self?.finish(with: .failed(request, message), request: request)
             }
         }
     }

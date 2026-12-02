@@ -4,8 +4,7 @@ import Foundation
 struct YoudaoClient: Sendable {
     private let session: URLSession
 
-    init() {
-        let configuration = URLSessionConfiguration.ephemeral
+    init(configuration: URLSessionConfiguration = .ephemeral) {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 8
         configuration.timeoutIntervalForResource = 12
@@ -43,19 +42,40 @@ struct YoudaoClient: Sendable {
                 return .definition(definition)
             }
         }
+        let isEnglishEntry = query.range(of: #"\p{Latin}"#, options: .regularExpression) != nil && LookupIntent(query) != .passage
         let response: LookupResponse
         do {
             response = try await dictionaryResponse(for: requestText)
         } catch is DecodingError where isChineseTerm {
             return try await exactSuggestedDefinition(for: query)
+        } catch is DecodingError where isEnglishEntry {
+            return try await fullEnglishLookup(for: query)
         }
         if response.code != nil { throw URLError(.badServerResponse) }
         if isChineseTerm, let input = response.input, input != query {
             return try await exactSuggestedDefinition(for: query)
         }
 
+        if isEnglishEntry, let echo = response.input ?? response.ec?.words.first?.headword,
+           echo.caseInsensitiveCompare(requestText) != .orderedSame {
+            return try await fullEnglishLookup(for: query)
+        }
         if let echo = response.translation?.input ?? response.input, echo != requestText,
            LookupIntent(query) == .passage { return nil }
+        return lookupResult(from: response, query: query)
+    }
+
+    /// 简明接口偶尔成功返回其他词条；完整词典只重查一次，同时核对回显与词头。
+    private func fullEnglishLookup(for query: String) async throws -> LookupResult? {
+        try Task.checkCancellation()
+        let response = try await request(
+            "jsonapi",
+            parameters: ["q": query, "dicts": #"{"count":4,"dicts":[["ec","blng_sents_part"]]}"#],
+            as: LookupResponse.self
+        )
+        guard response.code == nil else { throw URLError(.badServerResponse) }
+        guard response.input?.caseInsensitiveCompare(query) == .orderedSame,
+              response.ec?.words.contains(where: { $0.headword?.caseInsensitiveCompare(query) == .orderedSame }) == true else { return nil }
         return lookupResult(from: response, query: query)
     }
 
@@ -88,7 +108,9 @@ struct YoudaoClient: Sendable {
     private func lookupResult(from response: LookupResponse, query: String) -> LookupResult? {
         let examples = response.examples?.examples ?? []
 
-        if let word = response.ec?.word, let senses = word.senses, !senses.isEmpty {
+        let words = response.ec?.words ?? []
+        if let word = words.first(where: { $0.headword == query }) ?? words.first(where: { $0.headword?.caseInsensitiveCompare(query) == .orderedSame }) ?? words.first,
+           let senses = word.senses, !senses.isEmpty {
             let headword = word.headword ?? query
             return .definition(Definition(
                 word: headword,
@@ -216,12 +238,52 @@ private struct LookupResponse: Decodable {
         let word: Word?
     }
 
+    struct EnglishDictionary: Decodable {
+        let words: [EnglishWord]
+        private enum CodingKeys: String, CodingKey { case word }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            if var list = try? fields.nestedUnkeyedContainer(forKey: .word) {
+                var entries: [EnglishWord] = []
+                while !list.isAtEnd { entries.append(try list.decode(EnglishWord.self)) }
+                words = entries
+            } else {
+                words = try fields.decodeIfPresent(EnglishWord.self, forKey: .word).map { [$0] } ?? []
+            }
+        }
+    }
+
     struct EnglishWord: Decodable {
         struct Sense: Decodable {
             let partOfSpeech: String?
             let translation: String
 
+            private struct Group: Decodable {
+                struct Line: Decodable { let i: [String] }
+                let l: Line
+            }
+
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                if let text = try fields.decodeIfPresent(String.self, forKey: .translation) {
+                    translation = text
+                    partOfSpeech = try fields.decodeIfPresent(String.self, forKey: .partOfSpeech)
+                } else {
+                    let text = try fields.decode([Group].self, forKey: .tr).flatMap { $0.l.i }.joined(separator: "；")
+                    let pieces = text.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+                    if pieces.count == 2, pieces[0].range(of: #"^[A-Za-z]+\.$"#, options: .regularExpression) != nil {
+                        partOfSpeech = String(pieces[0])
+                        translation = String(pieces[1])
+                    } else {
+                        partOfSpeech = nil
+                        translation = text
+                    }
+                }
+            }
+
             enum CodingKeys: String, CodingKey {
+                case tr
                 case partOfSpeech = "pos"
                 case translation = "tran"
             }
@@ -233,6 +295,25 @@ private struct LookupResponse: Decodable {
         let ukSpeech: String?
         let usSpeech: String?
         let senses: [Sense]?
+
+        private struct Phrase: Decodable {
+            struct Line: Decodable { let i: String }
+            let l: Line
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            if let phrase = try? fields.decode(String.self, forKey: .headword) {
+                headword = phrase
+            } else {
+                headword = try fields.decodeIfPresent(Phrase.self, forKey: .headword)?.l.i
+            }
+            ukPhonetic = try fields.decodeIfPresent(String.self, forKey: .ukPhonetic)
+            usPhonetic = try fields.decodeIfPresent(String.self, forKey: .usPhonetic)
+            ukSpeech = try fields.decodeIfPresent(String.self, forKey: .ukSpeech)
+            usSpeech = try fields.decodeIfPresent(String.self, forKey: .usSpeech)
+            senses = try fields.decodeIfPresent([Sense].self, forKey: .senses)
+        }
 
         enum CodingKeys: String, CodingKey {
             case headword = "return-phrase"
@@ -278,7 +359,7 @@ private struct LookupResponse: Decodable {
         }
     }
 
-    let ec: Dictionary<EnglishWord>?
+    let ec: EnglishDictionary?
     let ce: Dictionary<ChineseWord>?
     let input: String?
     let examples: YoudaoExamples?
