@@ -104,7 +104,8 @@ final class LookupModel {
     func moveSelection(by offset: Int) -> Bool {
         guard task == nil, case .suggestions(let entries) = content, !entries.isEmpty else { return false }
         if let selectedIndex {
-            self.selectedIndex = min(max(selectedIndex + offset, 0), entries.count - 1)
+            let next = (selectedIndex + offset) % entries.count
+            self.selectedIndex = next >= 0 ? next : next + entries.count
         } else {
             selectedIndex = offset > 0 ? 0 : entries.count - 1
         }

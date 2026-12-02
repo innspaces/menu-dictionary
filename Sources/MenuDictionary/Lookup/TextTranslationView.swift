@@ -33,6 +33,8 @@ struct TextTranslationView: View {
                    let index = result.alignment.source.firstIndex(where: { $0.range == sentence.range }) {
                     Text("原文第 \(index + 1) 句")
                         .font(.caption).foregroundStyle(.secondary)
+                } else if isReadingWindow, result.alignment.source.count > 1 {
+                    Text("指向原文中的句子查看对照").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 CopyTranslationButton(text: result.translation, showsLabel: isReadingWindow)
