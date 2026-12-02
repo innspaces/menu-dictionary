@@ -4,8 +4,7 @@ import SwiftUI
 struct LookupDetailView: View {
     let model: LookupModel
     @State private var draft: String
-    @State private var hoveredOffset: Int?
-    @State private var caretOffset: Int?
+    @State private var sourceHighlight: NSRange?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var editorFocused: Bool
     @Environment(\.displayScale) private var scale
@@ -24,20 +23,14 @@ struct LookupDetailView: View {
         return model.resultQuery
     }
 
-    /// 指针在同一句内移动时保持同一标识，避免整块阅读区按字形刷新。
-    private var locateSentence: (Int?) -> Int? {
-        guard case .result(.translation(let result)) = model.content, result.source == trimmedDraft,
-              let start = draft.firstIndex(where: { !$0.isWhitespace }) else { return { _ in nil } }
-        let leadingLength = start.utf16Offset(in: draft)
-        return { offset in
-            guard let offset else { return nil }
-            return result.alignment.sentence(at: offset - leadingLength)?.range.location
-        }
+    private var editorHighlight: NSRange? {
+        guard visibleResultKey == trimmedDraft, let sourceHighlight,
+              let start = draft.firstIndex(where: { !$0.isWhitespace }) else { return nil }
+        return NSRange(location: start.utf16Offset(in: draft) + sourceHighlight.location, length: sourceHighlight.length)
     }
 
     var body: some View {
         GeometryReader { area in
-            let locate = locateSentence
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 12) {
                     TranslationHeading(title: "原文", icon: .alignLeft)
@@ -47,8 +40,7 @@ struct LookupDetailView: View {
                         text: $draft,
                         focus: $editorFocused,
                         maximumHeight: min(172, area.size.height * 0.34),
-                        onHover: { hoveredOffset = $0 },
-                        onCaret: { caretOffset = locate($0) }
+                        highlight: editorHighlight
                     )
                     .padding(.horizontal, -5)
 
@@ -84,7 +76,9 @@ struct LookupDetailView: View {
                     Color.clear
                     if let key = visibleResultKey {
                         let current = key == trimmedDraft
-                        LookupResponseView(model: model, isReadingWindow: true, sourceOffset: current ? locate(hoveredOffset) ?? caretOffset : nil)
+                        LookupResponseView(model: model, isReadingWindow: true) { range in
+                            if key == visibleResultKey { sourceHighlight = range }
+                        }
                             .id(key)
                             .disabled(!current)
                             .allowsHitTesting(current)
@@ -110,8 +104,7 @@ struct LookupDetailView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { if draft.isEmpty { editorFocused = true } }
         .onChange(of: trimmedDraft) { _, text in
-            hoveredOffset = nil
-            caretOffset = nil
+            sourceHighlight = nil
             model.editMainWindowQuery(text) {
                 (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
             }

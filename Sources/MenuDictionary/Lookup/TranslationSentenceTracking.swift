@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// 跟踪原生编辑器上方的指针，不接管点击、文本选择、输入法或滚轮。
-struct SourceSentenceTracking: NSViewRepresentable {
+/// 跟踪译文文字上方的指针，不接管点击、文本选择、输入法或滚轮。
+struct TranslationSentenceTracking: NSViewRepresentable {
     let onHover: (Int?) -> Void
 
     func makeNSView(context: Context) -> TrackingView { TrackingView() }
@@ -71,7 +71,7 @@ struct SourceSentenceTracking: NSViewRepresentable {
         private func update(at point: NSPoint) {
             guard let window, let root = window.contentView else { return }
             if editor?.window !== window || editor == nil {
-                editor = editableText(in: root, at: point)
+                editor = readerText(in: root, at: point)
                 if let clip { NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip) }
                 clip = editor?.enclosingScrollView?.contentView
                 if let clip {
@@ -79,15 +79,15 @@ struct SourceSentenceTracking: NSViewRepresentable {
                     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
                 }
             }
-            guard let editor, !editor.hasMarkedText() else { onHover?(nil); return }
+            guard let editor else { onHover?(nil); return }
             onHover?(Self.character(in: editor, at: window.convertPoint(toScreen: point)))
         }
 
-        private func editableText(in view: NSView, at point: NSPoint) -> NSTextView? {
-            if let text = view as? NSTextView, text.isEditable,
+        private func readerText(in view: NSView, at point: NSPoint) -> NSTextView? {
+            if let text = view as? NSTextView, !text.isEditable, text.accessibilityLabel() == "译文",
                text.visibleRect.contains(text.convert(point, from: nil)) { return text }
             for child in view.subviews {
-                if let text = editableText(in: child, at: point) { return text }
+                if let text = readerText(in: child, at: point) { return text }
             }
             return nil
         }

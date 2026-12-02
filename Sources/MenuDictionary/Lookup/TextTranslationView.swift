@@ -3,23 +3,21 @@ import SwiftUI
 struct TextTranslationView: View {
     let result: TextTranslation
     let isReadingWindow: Bool
-    let sourceOffset: Int?
+    let onHighlight: (NSRange?) -> Void
     let translate: (String) async throws -> String?
-    @State private var matches: [String: SentenceAlignment.Match] = [:]
+    @State private var hovered: NSRange?
+    @State private var pairs: [NSRange: NSRange] = [:]
     @State private var checkedLines = false
-    @State private var unavailable: Int?
+    @State private var unavailable: NSRange?
 
-    private var sentence: PassageSentence? {
-        isReadingWindow ? result.alignment.sentence(at: sourceOffset) : nil
-    }
-
-    private var match: SentenceAlignment.Match? {
-        guard let sentence else { return nil }
-        return result.alignment.singleSentenceMatch ?? matches[sentence.text]
-    }
-
-    private var highlight: NSRange? {
-        if case let .inPassage(range) = match { return range }
+    private var pair: (source: NSRange, target: NSRange)? {
+        guard let hovered else { return nil }
+        if let only = result.alignment.source.first, case .inPassage(let full) = result.alignment.singleSentenceMatch {
+            return (only.range, full)
+        }
+        if let entry = pairs.first(where: { NSLocationInRange(hovered.location, $0.key) }) {
+            return (entry.value, entry.key)
+        }
         return nil
     }
 
@@ -29,31 +27,23 @@ struct TextTranslationView: View {
                 TranslationHeading(title: "译文", icon: .language)
                     .font(isReadingWindow ? .headline : .system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
-                if let sentence, result.alignment.source.count > 1,
-                   let index = result.alignment.source.firstIndex(where: { $0.range == sentence.range }) {
-                    Text("原文第 \(index + 1) 句")
+                if isReadingWindow, result.alignment.source.count > 1 {
+                    Text(hovered != nil && unavailable == hovered ? "这句暂无可靠对照" : "指向译文查看原文")
                         .font(.caption).foregroundStyle(.secondary)
-                } else if isReadingWindow, result.alignment.source.count > 1 {
-                    Text("指向原文中的句子查看对照").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 CopyTranslationButton(text: result.translation, showsLabel: isReadingWindow)
             }
             if isReadingWindow {
-                if case let .separate(text) = match {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("单句译文").font(.caption.weight(.semibold)).foregroundStyle(AppTheme.accent)
-                        ScrollView { Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
-                            .scrollBounceBehavior(.basedOnSize)
-                            .frame(maxHeight: 78)
-                            .fixedSize(horizontal: false, vertical: true)
+                PassageTranslationView(text: result.translation, highlight: pair?.target)
+                    .overlay {
+                        TranslationSentenceTracking { offset in
+                            hovered = offset.flatMap { index in
+                                result.alignment.target.first { NSLocationInRange(index, $0.range) }?.range
+                            }
+                        }
+                        .accessibilityHidden(true)
                     }
-                    .padding(8)
-                    .background(AppTheme.accent.opacity(0.08), in: .rect(cornerRadius: 8))
-                } else if let sentence, unavailable == sentence.range.location {
-                    Text("暂时无法获取这句的单句译文").font(.callout).foregroundStyle(.secondary)
-                }
-                PassageTranslationView(text: result.translation, highlight: highlight)
             } else {
                 ScrollView {
                     Text(result.translation)
@@ -64,30 +54,40 @@ struct TextTranslationView: View {
             }
         }
         .padding(isReadingWindow ? 0 : 8)
-        .task(id: sentence?.range.location) {
+        .onChange(of: pair?.source) { _, range in onHighlight(range) }
+        .onDisappear { onHighlight(nil) }
+        .task(id: hovered) {
+            guard let hovered, pair == nil else { return }
             unavailable = nil
-            guard let sentence, match == nil else { return }
             do {
-                // 短暂停留后才查询；掠过多句或换了原文会取消旧任务。
-                try await Task.sleep(for: .milliseconds(240))
+                try await Task.sleep(for: .milliseconds(100))
                 if !checkedLines {
                     let lines = try? await translate(result.alignment.lineSeparatedSource)
                     try Task.checkCancellation()
-                    checkedLines = true
-                    if let lines, let pairs = result.alignment.contextualMatches(lines: lines) {
-                        matches = pairs
-                        return
+                    if let lines {
+                        checkedLines = true
+                        if let matches = result.alignment.contextualMatches(lines: lines) {
+                            for sentence in result.alignment.source {
+                                if case .inPassage(let target) = matches[sentence.text] {
+                                    pairs[target] = sentence.range
+                                }
+                            }
+                            return
+                        }
                     }
                 }
-                let translation = try await translate(sentence.text)
+                // 整段没有给出可靠对应时，只用能唯一回译到原文的句子。
+                let reverse = SentenceAlignment(source: result.translation, translation: result.source)
+                guard let sentence = reverse.sentence(at: hovered.location) else { return }
+                let backTranslation = try await translate(sentence.text)
                 try Task.checkCancellation()
-                if let translation {
-                    matches[sentence.text] = result.alignment.match(translation, for: sentence)
+                if let backTranslation, case .inPassage(let source) = reverse.match(backTranslation, for: sentence) {
+                    pairs[hovered] = source
                 } else {
-                    unavailable = sentence.range.location
+                    unavailable = hovered
                 }
             } catch {
-                if !Task.isCancelled { unavailable = sentence.range.location }
+                if !Task.isCancelled { unavailable = hovered }
             }
         }
     }

@@ -29,7 +29,7 @@ struct SentenceAlignment: Sendable {
     }
 
     let source: [PassageSentence]
-    private let target: [PassageSentence]
+    let target: [PassageSentence]
     private let targetKeys: [String]
     private let fullTarget: NSRange
 

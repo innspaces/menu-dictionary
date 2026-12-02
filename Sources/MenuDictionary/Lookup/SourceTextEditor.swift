@@ -5,9 +5,7 @@ struct SourceTextEditor: View {
     @Binding var text: String
     let focus: FocusState<Bool>.Binding
     let maximumHeight: CGFloat
-    let onHover: (Int?) -> Void
-    let onCaret: (Int?) -> Void
-    @State private var selection: TextSelection?
+    let highlight: NSRange?
     @State private var measuredHeight: CGFloat = 0
 
     var body: some View {
@@ -24,26 +22,14 @@ struct SourceTextEditor: View {
             .frame(maxHeight: maximumHeight, alignment: .top)
             .fixedSize(horizontal: false, vertical: true)
             .overlay {
-                TextEditor(text: $text, selection: $selection)
+                TextEditor(text: $text)
                     .scrollContentBackground(.hidden)
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollIndicators(measuredHeight > maximumHeight ? .automatic : .never)
                     .focused(focus)
                     .accessibilityLabel("原文")
                     .accessibilityIdentifier("detail.source")
-                    .overlay { SourceSentenceTracking(onHover: onHover).accessibilityHidden(true) }
-                    .onChange(of: selection) { _, selection in
-                        guard focus.wrappedValue, let selection, case .selection(let range) = selection.indices,
-                              (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else {
-                            onCaret(nil)
-                            return
-                        }
-                        let offset = range.lowerBound.utf16Offset(in: text)
-                        onCaret(offset == text.utf16.count ? max(0, offset - 1) : offset)
-                    }
-                    .onChange(of: focus.wrappedValue) { _, focused in
-                        if !focused { onCaret(nil) }
-                    }
+                    .overlay { SourceHighlight(range: highlight).accessibilityHidden(true) }
             }
             .font(.system(size: 18))
             .lineSpacing(4)

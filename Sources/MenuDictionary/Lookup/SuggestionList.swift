@@ -48,7 +48,7 @@ struct SuggestionList: View {
                             .padding(.trailing, 9)
                     }
                     .offset(y: CGFloat(selectedIndex) * Self.rowHeight)
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2, extraBounce: 0), value: selectedIndex)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: selectedIndex)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

@@ -5,13 +5,13 @@ struct LookupResponseView: View {
     let model: LookupModel
     let content: LookupModel.Content
     var isReadingWindow: Bool
-    var sourceOffset: Int?
+    var onHighlight: (NSRange?) -> Void
 
-    init(model: LookupModel, isReadingWindow: Bool = false, sourceOffset: Int? = nil) {
+    init(model: LookupModel, isReadingWindow: Bool = false, onHighlight: @escaping (NSRange?) -> Void = { _ in }) {
         self.model = model
         self.content = model.content
         self.isReadingWindow = isReadingWindow
-        self.sourceOffset = sourceOffset
+        self.onHighlight = onHighlight
     }
 
     var body: some View {
@@ -20,7 +20,7 @@ struct LookupResponseView: View {
             DefinitionView(definition: definition, isReadingWindow: isReadingWindow)
                 .id(definition.word)
         case .result(.translation(let translation)):
-            TextTranslationView(result: translation, isReadingWindow: isReadingWindow, sourceOffset: sourceOffset, translate: model.sentenceTranslation)
+            TextTranslationView(result: translation, isReadingWindow: isReadingWindow, onHighlight: onHighlight, translate: model.sentenceTranslation)
                 .id(translation.source)
         case .empty(let message):
             Text(message)

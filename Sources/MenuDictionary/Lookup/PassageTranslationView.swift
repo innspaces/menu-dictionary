@@ -44,16 +44,10 @@ struct PassageTranslationView: NSViewRepresentable {
         guard context.coordinator.previous != highlight, let storage = reader.textStorage else { return }
         if let previous = context.coordinator.previous {
             storage.removeAttribute(.backgroundColor, range: previous)
-            storage.removeAttribute(.underlineStyle, range: previous)
-            storage.removeAttribute(.underlineColor, range: previous)
         }
         context.coordinator.previous = highlight
         if let highlight {
-            let accent = NSColor(AppTheme.accent)
-            storage.addAttributes([.backgroundColor: accent.withAlphaComponent(0.13),
-                                   .underlineColor: accent.withAlphaComponent(0.8),
-                                   .underlineStyle: NSUnderlineStyle.single.rawValue], range: highlight)
-            reader.scrollRangeToVisible(highlight)
+            storage.addAttribute(.backgroundColor, value: AppTheme.sentenceHighlight, range: highlight)
         }
     }
 }
