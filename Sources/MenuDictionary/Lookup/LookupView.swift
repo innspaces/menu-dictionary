@@ -6,6 +6,7 @@ struct LookupView: View {
     private let readingHeight: CGFloat = 348
     let model: LookupModel
     let preferences: Preferences
+    let dismissPanel: () -> Void
     let onShowMainWindow: () -> Void
     let onShowVersionInfo: () -> Void
     @State private var lastResultHeight: CGFloat = 0
@@ -46,7 +47,7 @@ struct LookupView: View {
     @ViewBuilder
     private var result: some View {
         if model.showsMenu {
-            let menu = SettingsView(preferences: preferences, onShowMainWindow: onShowMainWindow, onShowVersionInfo: onShowVersionInfo)
+            let menu = SettingsView(preferences: preferences, dismissPanel: dismissPanel, onShowMainWindow: onShowMainWindow, onShowVersionInfo: onShowVersionInfo)
             ViewThatFits(in: .vertical) {
                 menu.fixedSize(horizontal: false, vertical: true)
                 ScrollView { menu }

@@ -33,8 +33,11 @@ struct LookupDetailView: View {
         GeometryReader { area in
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 12) {
-                    TranslationHeading(title: "原文", icon: .alignLeft)
-                        .font(.headline)
+                    HStack {
+                        TranslationHeading(title: "原文", icon: .alignLeft).font(.headline)
+                        Spacer()
+                        EngineMenu().frame(maxWidth: 280, alignment: .trailing)
+                    }
 
                     SourceTextEditor(
                         text: $draft,
@@ -103,6 +106,10 @@ struct LookupDetailView: View {
         .tint(AppTheme.accent)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { if draft.isEmpty { editorFocused = true } }
+        .onChange(of: model.engines.revision) { _, _ in
+            sourceHighlight = nil
+            model.engineChanged(model.engines.refreshDraft ? trimmedDraft : "")
+        }
         .onChange(of: trimmedDraft) { _, text in
             sourceHighlight = nil
             model.editMainWindowQuery(text) {

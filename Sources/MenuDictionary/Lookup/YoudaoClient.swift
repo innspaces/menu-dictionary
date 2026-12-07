@@ -42,10 +42,14 @@ struct YoudaoClient: Sendable {
                 return .definition(definition)
             }
         }
-        let isEnglishEntry = query.range(of: #"\p{Latin}"#, options: .regularExpression) != nil && LookupIntent(query) != .passage
+        let passage = LookupIntent(query) == .passage
+        let isEnglishEntry = query.range(of: #"\p{Latin}"#, options: .regularExpression) != nil && !passage
         let response: LookupResponse
         do {
             response = try await dictionaryResponse(for: requestText)
+        } catch let error as DecodingError where passage {
+            guard let result = try await translateBySentence(query) else { throw error }
+            return result
         } catch is DecodingError where isChineseTerm {
             return try await exactSuggestedDefinition(for: query)
         } catch is DecodingError where isEnglishEntry {
@@ -60,9 +64,54 @@ struct YoudaoClient: Sendable {
            echo.caseInsensitiveCompare(requestText) != .orderedSame {
             return try await fullEnglishLookup(for: query)
         }
-        if let echo = response.translation?.input ?? response.input, echo != requestText,
-           LookupIntent(query) == .passage { return nil }
-        return lookupResult(from: response, query: query)
+        if passage, (response.translation?.input ?? response.input) != requestText {
+            return try await translateBySentence(query)
+        }
+        if let result = lookupResult(from: response, query: query) { return result }
+        return passage ? try await translateBySentence(query) : nil
+    }
+
+    /// 整段串词或缺少译文时逐句重试。只交付完整结果，避免漏句或混入其他词条。
+    private func translateBySentence(_ query: String) async throws -> LookupResult? {
+        let sentences = PassageSentence.split(query)
+        guard sentences.count > 1 else { return nil }
+        var cache: [String: String] = [:]
+        var translated: [(PassageSentence, String)] = []
+        for sentence in sentences {
+            try Task.checkCancellation()
+            let text = sentence.text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            if cache[text] == nil {
+                cache[text] = try await translateFragment(text)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard let value = cache[text], !value.isEmpty else { return nil }
+            translated.append((sentence, value))
+        }
+        return .translation(TextTranslation(source: query, sentences: translated))
+    }
+
+    /// 有道会把点分驼峰配置名拆成两句话。仅在占位符完整返回时还原，否则按原句查询。
+    private func translateFragment(_ text: String) async throws -> String? {
+        let identifiers = text.matches(of: /\b[A-Za-z_]\w*(?:\.\w+)*\.[a-z]\w*[A-Z]\w*\b/)
+        guard !identifiers.isEmpty, !text.localizedCaseInsensitiveContains("QCVAR") else {
+            return try await sentenceTranslation(for: text)
+        }
+        var masked = text
+        var replacements: [(String, String)] = []
+        for (index, match) in identifiers.reversed().enumerated() {
+            let token = "QCVAR\(index + 1)"
+            replacements.append((token, String(text[match.range])))
+            masked.replaceSubrange(match.range, with: token)
+        }
+        if var translation = try await sentenceTranslation(for: masked) {
+            // 从较长编号开始替换，防止第一个标记匹配到第十个标记。
+            for (token, original) in replacements.reversed() where translation.components(separatedBy: token).count == 2 {
+                translation = translation.replacingOccurrences(of: token, with: original)
+            }
+            if !translation.localizedCaseInsensitiveContains("QCVAR"),
+               replacements.allSatisfy({ translation.contains($0.1) }) { return translation }
+        }
+        try Task.checkCancellation()
+        return try await sentenceTranslation(for: text)
     }
 
     /// 简明接口偶尔成功返回其他词条；完整词典只重查一次，同时核对回显与词头。
@@ -134,7 +183,7 @@ struct YoudaoClient: Sendable {
                 examples: examples
             ))
         }
-        if let translation = response.translation, !translation.text.isEmpty {
+        if let translation = response.translation, !translation.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .translation(TextTranslation(source: query, translation: translation.text))
         }
         return nil
@@ -203,8 +252,16 @@ struct YoudaoClient: Sendable {
         return try JSONDecoder().decode(type, from: data)
     }
 
-    /// 按表单查询规则保留原文中的加号和换行。
+    static func voice(_ text: String, type: Int) -> URL? {
+        url("dictvoice", parameters: ["audio": text, "type": String(type)])
+    }
+
     private func url(_ path: String, parameters: [String: String]) -> URL? {
+        Self.url(path, parameters: parameters)
+    }
+
+    /// 按表单查询规则保留原文中的加号和换行。
+    private static func url(_ path: String, parameters: [String: String]) -> URL? {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "dict.youdao.com"

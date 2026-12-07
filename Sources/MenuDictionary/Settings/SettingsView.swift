@@ -4,6 +4,7 @@ import SwiftUI
 /// 空输入时直接显示全部偏好和退出项，共用菜单栏面板的可用宽度。
 struct SettingsView: View {
     @Bindable var preferences: Preferences
+    let dismissPanel: () -> Void
     let onShowMainWindow: () -> Void
     let onShowVersionInfo: () -> Void
     @EnvironmentObject private var updates: AppUpdates
@@ -12,6 +13,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 4) {
             MenuActionRow("显示主窗口", icon: .mainWindow, action: onShowMainWindow)
                 .accessibilityIdentifier("settings.mainWindow")
+            EngineMenu(panel: true, beforeManage: dismissPanel)
             MenuSeparator().padding(.horizontal, 8)
             HStack(spacing: 10) {
                 TablerIcon.contrast.sized(18)

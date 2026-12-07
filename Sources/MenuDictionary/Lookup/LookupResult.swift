@@ -57,6 +57,7 @@ struct Definition: Sendable {
     let senses: [Sense]
     let examples: [Example]
     let webTranslations: [String]
+    var phrases: [String] = []
 
     /// 汉英词条优先使用词典读音，未标注时用系统中文分词器按词注音。
     static func chinese(word: String, pinyin: String?, senses: [Sense], examples: [Example], webTranslations: [String] = []) -> Self {
@@ -90,10 +91,34 @@ struct TextTranslation: Sendable {
     let source: String
     let translation: String
     let alignment: SentenceAlignment
+    let sentencePairs: [NSRange: NSRange]
 
     init(source: String, translation: String) {
         self.source = source
         self.translation = translation
         alignment = SentenceAlignment(source: source, translation: translation)
+        sentencePairs = [:]
+    }
+
+    /// 合并时直接记录每句的范围，重复句或一句译成多句也能准确对照。
+    init(source: String, sentences: [(PassageSentence, String)]) {
+        let original = source as NSString
+        var output = ""
+        var pairs: [NSRange: NSRange] = [:]
+        var end = 0
+        for (sentence, text) in sentences {
+            if !output.isEmpty {
+                let gap = original.substring(with: NSRange(location: end, length: sentence.range.location - end))
+                let breaks = gap.filter(\.isNewline)
+                output += breaks.isEmpty ? " " : breaks
+            }
+            pairs[NSRange(location: output.utf16.count, length: text.utf16.count)] = sentence.range
+            output += text
+            end = NSMaxRange(sentence.range)
+        }
+        self.source = source
+        translation = output
+        alignment = SentenceAlignment(source: source, translation: output)
+        sentencePairs = pairs
     }
 }

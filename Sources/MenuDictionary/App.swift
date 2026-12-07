@@ -75,15 +75,20 @@ private final class MenuBarController: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        WindowPresenter.didActivate()
         preferences.refreshLoginStatus()
     }
 
     /// 从访达再次打开应用时，优先聚焦正在使用的普通窗口。
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if detailWindow.reopenIfPresent() { return false }
+        if WindowPresenter.handleReopen() { return false }
+        // 系统的重新打开事件可能晚于激活完成，保留最前方的设置窗口。
         if flag, let window = sender.orderedWindows.first(where: { $0.isVisible && $0.canBecomeMain }) {
             window.makeKeyAndOrderFront(nil)
-        } else if let button = statusItem.button {
+            return false
+        }
+        if detailWindow.reopenIfPresent() { return false }
+        if let button = statusItem.button {
             showLookup(attachedTo: button)
         }
         return false
@@ -115,7 +120,7 @@ private final class MenuBarController: NSObject, NSApplicationDelegate {
             self.detailWindow.present(model, query: text)
         }
         lookup = model
-        let content = LookupView(model: model, preferences: preferences) { [weak self] in
+        let content = LookupView(model: model, preferences: preferences, dismissPanel: { [weak self] in self?.panel.dismiss() }) { [weak self] in
             guard let self else { return }
             self.panel.dismiss()
             self.detailWindow.showMainWindow(client: self.client)

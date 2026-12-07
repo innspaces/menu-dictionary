@@ -57,6 +57,12 @@ struct DefinitionView: View {
                     .font(.system(size: secondarySize))
                 }
 
+                if !definition.phrases.isEmpty {
+                    MenuSeparator()
+                    Text("常用搭配").font(.system(size: bodySize, weight: .semibold))
+                    Text(definition.phrases.joined(separator: "\n")).font(.system(size: secondarySize))
+                        .lineSpacing(5).textSelection(.enabled)
+                }
                 if !definition.examples.isEmpty {
                     MenuSeparator().padding(.top, 3)
                     examples

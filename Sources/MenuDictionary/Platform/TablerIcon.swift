@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 仅打包轻词用到的 Tabler Outline 图标。模板图像按当前按钮的前景色绘制。
 enum TablerIcon: String, View, CaseIterable {
-    case vocabulary, search, sun, moon, contrast, power, logout, circle, copy, volume
+    case plug, vocabulary, search, sun, moon, contrast, power, logout, circle, copy, volume
     case clear = "x"
     case language
     case desktop = "device-desktop"

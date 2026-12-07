@@ -12,7 +12,7 @@ let package = Package(
         .executableTarget(
             name: "MenuDictionary",
             dependencies: [.product(name: "Sparkle", package: "Sparkle")],
-            resources: [.copy("Resources/Tabler")],
+            resources: [.copy("Resources/Tabler"), .copy("Resources/Brands")],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         .testTarget(name: "MenuDictionaryTests", dependencies: ["MenuDictionary"]),

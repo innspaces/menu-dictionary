@@ -12,6 +12,7 @@ struct TextTranslationView: View {
 
     private var pair: (source: NSRange, target: NSRange)? {
         guard let hovered else { return nil }
+        if let source = result.sentencePairs[hovered] { return (source, hovered) }
         if let only = result.alignment.source.first, case .inPassage(let full) = result.alignment.singleSentenceMatch {
             return (only.range, full)
         }
@@ -39,7 +40,10 @@ struct TextTranslationView: View {
                     .overlay {
                         TranslationSentenceTracking { offset in
                             hovered = offset.flatMap { index in
-                                result.alignment.target.first { NSLocationInRange(index, $0.range) }?.range
+                                if !result.sentencePairs.isEmpty {
+                                    return result.sentencePairs.keys.first { NSLocationInRange(index, $0) }
+                                }
+                                return result.alignment.target.first { NSLocationInRange(index, $0.range) }?.range
                             }
                         }
                         .accessibilityHidden(true)

@@ -58,7 +58,7 @@ private struct VersionInfoView: View {
         switch updates.status {
         case .idle: EmptyView()
         case .checking: Text("正在检查更新…").foregroundStyle(.secondary)
-        case .current: Text("已是最新版本").foregroundStyle(.green)
+        case .current: Text("已是最新版本").foregroundStyle(AppTheme.success)
         case .ahead: Text("当前版本高于发布版").foregroundStyle(.secondary)
         case .available(let version): Text("发现新版本 \(version)")
         case .unavailable(let reason): Text("暂无适用的更新").help(reason)
