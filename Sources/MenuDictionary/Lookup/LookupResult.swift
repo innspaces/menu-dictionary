@@ -58,6 +58,7 @@ struct Definition: Sendable {
     let examples: [Example]
     let webTranslations: [String]
     var phrases: [String] = []
+    var foreignLanguage: PassageLanguage? = nil
 
     /// 汉英词条优先使用词典读音，未标注时用系统中文分词器按词注音。
     static func chinese(word: String, pinyin: String?, senses: [Sense], examples: [Example], webTranslations: [String] = []) -> Self {

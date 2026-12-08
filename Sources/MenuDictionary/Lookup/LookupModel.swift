@@ -65,9 +65,10 @@ final class LookupModel {
     /// 主窗口明确指定译文语言后，短语也按文本翻译，菜单栏候选仍按词条查询。
     private func scopeFor(_ text: String, candidate: Bool = false) -> LookupScope {
         if isMainWindow && !candidate {
+            if sourceOverride != nil { return .text }
             let sentence = text.last.map { "。！？!?".contains($0) } == true
             let phrase = text.contains(where: \.isWhitespace)
-            let selectedLanguage = sourceOverride != nil || target != nil
+            let selectedLanguage = target != nil
             if explicitPassage || sentence || (phrase && (selectedLanguage || !["en", "zh"].contains(detectedSource ?? "en"))) {
                 return .text
             }
@@ -78,7 +79,8 @@ final class LookupModel {
     func selectSource(_ language: PassageLanguage?) {
         guard sourceOverride != language else { return }
         sourceOverride = language
-        refreshDirection()
+        explicitPassage = false
+        engineChanged(query)
     }
 
     func selectTarget(_ language: PassageLanguage?) {
@@ -283,7 +285,7 @@ final class LookupModel {
         let selectedSource = sourceOverride
         let selectedTarget = target
         let cacheKey: LookupCache.Key?
-        if mainWindow, let scope, case .lookup(let text, _, _) = request {
+        if let scope, mainWindow || scope == .word, case .lookup(let text, _, _) = request {
             cacheKey = self.cacheKey(text, scope: scope, engine: engine)
         } else {
             cacheKey = nil
@@ -372,6 +374,15 @@ final class LookupModel {
 
     /// 结束请求并一次性提交可见结果，避免请求过程触发布局变化。
     private func finish(with content: Content, request: Request) {
+        if case .result(.definition(let entry)) = content {
+            if let language = entry.foreignLanguage {
+                detectedSource = language.rawValue
+            } else if entry.pinyin != nil {
+                detectedSource = "zh"
+            } else if !entry.pronunciations.isEmpty {
+                detectedSource = "en"
+            }
+        }
         if case .lookup(let query, _, _) = request, case .result = content {
             resultQuery = query
             resultRevision += 1

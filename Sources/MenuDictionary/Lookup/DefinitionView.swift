@@ -17,6 +17,19 @@ struct DefinitionView: View {
                         .textSelection(.enabled)
                 }
 
+                if let language = definition.foreignLanguage {
+                    HStack(spacing: 10) {
+                        Text(language.sourceTitle)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AppTheme.accent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(AppTheme.accent.opacity(0.12), in: Capsule())
+                        if let url = YoudaoClient.voice(definition.word, language: language) {
+                            PronunciationButton(label: "播放" + language.sourceTitle + "发音", url: url, playback: playback)
+                        }
+                    }
+                }
                 if !definition.pronunciations.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) { pronunciations }

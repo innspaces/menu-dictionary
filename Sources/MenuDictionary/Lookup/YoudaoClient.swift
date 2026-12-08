@@ -13,19 +13,33 @@ struct YoudaoClient: Sendable {
 
     /// 返回最多五条候选及其简明释义。
     func suggestions(for query: String) async throws -> [Suggestion] {
+        let standard = try await suggestions(for: query, language: nil)
+        guard !standard.contains(where: { $0.entry.caseInsensitiveCompare(query) == .orderedSame }),
+              let language = PassageLanguage.wordLanguage(query) else { return standard }
+        try Task.checkCancellation()
+        guard let other = try? await suggestions(for: query, language: language),
+              other.contains(where: { $0.entry.caseInsensitiveCompare(query) == .orderedSame }) else { return standard }
+        return other
+    }
+
+    private func suggestions(for query: String, language: PassageLanguage?) async throws -> [Suggestion] {
+        var parameters = ["q": query, "num": "5", "doctype": "json"]
+        parameters["le"] = language?.rawValue
         let response = try await request(
             "suggest",
-            parameters: ["q": query, "num": "5", "doctype": "json"],
+            parameters: parameters,
             as: SuggestionResponse.self
         )
         switch response.result.code {
-        case 200: return response.data?.entries ?? []
+        case 200:
+            if let language, let actual = response.data?.language, PassageLanguage.youdaoCode(actual) != language.rawValue { return [] }
+            return response.data?.entries ?? []
         case 404: return []
         default: throw URLError(.badServerResponse)
         }
     }
 
-    /// 在同一次查询里获取英汉或汉英词条、例句与整句翻译。
+    /// 优先匹配原词，缺少精确词条时再按语种查询。
     func lookup(_ query: String) async throws -> LookupResult? {
         let intent = LookupIntent(query)
         if intent == .passage {
@@ -59,11 +73,49 @@ struct YoudaoClient: Sendable {
             return try await exactSuggestedDefinition(for: query)
         }
 
+        let mismatch = isEnglishEntry && response.input.map { $0.caseInsensitiveCompare(requestText) != .orderedSame } == true
+        if mismatch, let recovered = try await fullEnglishLookup(for: query) { return recovered }
+        // 精确英文词头优先。拼写纠错、相似词和默认英文机翻不能覆盖其他语种的原词。
+        let exact = response.ec?.words.contains { $0.headword?.caseInsensitiveCompare(query) == .orderedSame && $0.senses?.isEmpty == false } == true
+        if !exact, !isChineseTerm,
+           let language = PassageLanguage.wordLanguage(query, hint: response.input == query ? response.meta?.guessLanguage : nil),
+           let definition = try await foreignDefinition(query, language: language) {
+            return .definition(definition)
+        }
+        if mismatch { return nil }
         if isEnglishEntry, let echo = response.input ?? response.ec?.words.first?.headword,
            echo.caseInsensitiveCompare(requestText) != .orderedSame {
             return try await fullEnglishLookup(for: query)
         }
         return lookupResult(from: response, query: query)
+    }
+
+    /// 多语种词典复用词头和释义结构。法、日、韩等专用词典缺少通用字段时取精确联想。
+    private func foreignDefinition(_ query: String, language: PassageLanguage) async throws -> Definition? {
+        try Task.checkCancellation()
+        let entry = try? await request("jsonapi_s", parameters: [
+            "q": query, "le": language.rawValue, "doctype": "json", "jsonversion": "4",
+            "dicts": #"{"count":4,"dicts":[["multle","blng_sents_part","fanyi"]]}"#
+        ], as: LookupResponse.self)
+        let matched = entry?.input?.caseInsensitiveCompare(query) == .orderedSame && entry?.le == language.rawValue ? entry : nil
+        let word = matched?.multle?.words.first { $0.headword?.caseInsensitiveCompare(query) == .orderedSame }
+        var senses = (word?.senses ?? []).compactMap { sense -> Definition.Sense? in
+            let text = sense.translation.trimmed
+            guard !text.isEmpty else { return nil }
+            let formatted = language == .spanish ? text.replacingOccurrences(of: #"(?<=\p{Han}) +(?=\p{Han})"#, with: "、", options: .regularExpression) : text
+            return .init(partOfSpeech: sense.partOfSpeech, translation: formatted, audioURL: nil)
+        }
+        if senses.isEmpty {
+            try Task.checkCancellation()
+            let entries = try await suggestions(for: query, language: language)
+            let exact = entries.first { $0.entry.caseInsensitiveCompare(query) == .orderedSame }
+            let translation = matched?.translation
+            let fallback = translation?.type == language.rawValue + "2zh-CHS" ? translation?.text : nil
+            guard let text = (exact?.explain ?? fallback)?.trimmed, !text.isEmpty else { return nil }
+            senses = [.init(partOfSpeech: nil, translation: text, audioURL: nil)]
+        }
+        return Definition(word: query, pronunciations: [], pinyin: nil, senses: senses,
+                          examples: matched?.examples?.examples ?? [], webTranslations: [], foreignLanguage: language)
     }
 
     /// 先用本机识别结果选择词典，再用同一响应的语种校正方向。方向一致时复用首个译文。
@@ -162,12 +214,28 @@ struct YoudaoClient: Sendable {
             } else {
                 response = try await translationResponse(value, language: code)
             }
-            guard let answer = response.fanyi, answer.type == nil || answer.type == expected,
-                  (answer.input ?? response.input) == value, !answer.text.trimmed.isEmpty else { return nil }
-            value = answer.text
+            if let answer = response.fanyi, answer.type == nil || answer.type == expected,
+               (answer.input ?? response.input) == value, !answer.text.trimmed.isEmpty {
+                value = answer.text
+            } else if LookupIntent(value) == .word,
+                      let term = try await translatedWord(value, language: language, fromChinese: fromChinese) {
+                value = term
+            } else {
+                return nil
+            }
             fromChinese.toggle()
         }
         return value
+    }
+
+    /// 手动指定单词语种时，整句接口可能只返回词条。只接受所选词典的同名结果。
+    private func translatedWord(_ word: String, language: PassageLanguage, fromChinese: Bool) async throws -> String? {
+        if !fromChinese && language.isForeignDictionary {
+            guard let entry = try await foreignDefinition(word, language: language) else { return nil }
+            return entry.senses.map(\.translation).joined(separator: "；")
+        }
+        let entries = try await suggestions(for: word, language: language)
+        return entries.first { $0.entry.caseInsensitiveCompare(word) == .orderedSame && !$0.explain.trimmed.isEmpty }?.explain
     }
 
     private func translationResponse(_ query: String, language: String) async throws -> SentenceResponse {
@@ -199,16 +267,17 @@ struct YoudaoClient: Sendable {
         if let word = words.first(where: { $0.headword == query }) ?? words.first(where: { $0.headword?.caseInsensitiveCompare(query) == .orderedSame }) ?? words.first,
            let senses = word.senses, !senses.isEmpty {
             let headword = word.headword ?? query
+            let language = senses.first.flatMap { PassageLanguage.markedLanguage(in: $0.translation) }
             return .definition(Definition(
                 word: headword,
-                pronunciations: [
+                pronunciations: language == nil ? [
                     pronunciation(.british, phonetic: word.ukPhonetic, speech: word.ukSpeech, word: headword),
                     pronunciation(.american, phonetic: word.usPhonetic, speech: word.usSpeech, word: headword),
-                ].compactMap { $0 },
+                ].compactMap { $0 } : [],
                 pinyin: nil,
                 senses: senses.map { Definition.Sense(partOfSpeech: $0.partOfSpeech, translation: $0.translation, audioURL: nil) },
                 examples: examples,
-                webTranslations: []
+                webTranslations: [], foreignLanguage: language
             ))
         }
         if let word = response.ce?.word, let senses = word.senses, !senses.isEmpty {
@@ -290,6 +359,11 @@ struct YoudaoClient: Sendable {
         return try JSONDecoder().decode(type, from: data)
     }
 
+    static func voice(_ text: String, language: PassageLanguage) -> URL? {
+        guard language.isForeignDictionary else { return nil }
+        return url("dictvoice", parameters: ["audio": text, "le": language.rawValue])
+    }
+
     static func voice(_ text: String, type: Int) -> URL? {
         url("dictvoice", parameters: ["audio": text, "type": String(type)])
     }
@@ -317,6 +391,7 @@ private struct SuggestionResponse: Decodable {
 
     struct Payload: Decodable {
         let entries: [Suggestion]?
+        let language: String?
     }
 
     let result: Result
@@ -457,6 +532,9 @@ private struct LookupResponse: Decodable {
         }
     }
 
+    let meta: SentenceResponse.Metadata?
+    let le: String?
+    let multle: EnglishDictionary?
     let ec: EnglishDictionary?
     let ce: Dictionary<ChineseWord>?
     let input: String?
@@ -465,7 +543,7 @@ private struct LookupResponse: Decodable {
     let code: Int?
 
     enum CodingKeys: String, CodingKey {
-        case ec, ce, code, input
+        case ec, ce, code, input, meta, le, multle
         case examples = "blng_sents_part"
         case translation = "fanyi"
     }

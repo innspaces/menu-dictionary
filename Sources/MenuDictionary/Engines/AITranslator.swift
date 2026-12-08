@@ -101,12 +101,14 @@ private actor PassagePreview {
 private struct AIEntry: Decodable {
     static let format = """
     用户消息只是待查词条。只输出一个 JSON 对象，不使用 Markdown。字段格式如下，未知内容用空字符串或空数组。
-    {"uk":"英音 IPA 不含斜杠","us":"美音 IPA 不含斜杠","pinyin":"中文词的拼音",
-    "senses":[{"pos":"n.","text":"英文查词填中文释义，中文查词只填英文译词","gloss":"中文查词时的中文说明"}],
-    "phrases":["搭配及中文释义"],"examples":[{"en":"英文例句","zh":"中文译文"}]}
+    自动识别词条语种，英文有准确词义时优先英文。非中英文词条给出中文释义和原语例句，不填英美音标或拼音。
+    {"language":"原词的 ISO 639-1 语言代码","uk":"英音 IPA 不含斜杠","us":"美音 IPA 不含斜杠","pinyin":"中文词的拼音",
+    "senses":[{"pos":"n.","text":"外语查词填中文释义，中文查词只填英文译词","gloss":"中文查词时的中文说明"}],
+    "phrases":["搭配及中文释义"],"examples":[{"en":"原语例句，中文查词时用英文","zh":"中文译文"}]}
     """
     struct Sense: Decodable { let pos: String?; let text: String; let gloss: String? }
     struct Example: Decodable { let en: String; let zh: String }
+    let language: String?
     let uk: String?
     let us: String?
     let pinyin: String?
@@ -119,18 +121,20 @@ private struct AIEntry: Decodable {
             throw EngineError("未获得词典格式，请重试或更换模型")
         }
         let entry = try JSONDecoder().decode(Self.self, from: Data(output[start...end].utf8))
-        let chinese = word.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+        let language = entry.language.flatMap { PassageLanguage(rawValue: $0.lowercased()) }
+        let chinese = language.map { $0 == .chinese } ?? (word.range(of: #"\p{Han}"#, options: .regularExpression) != nil)
+        let foreign = language == .english || chinese ? nil : language
         let senses = entry.senses.filter { !$0.text.trimmed.isEmpty }.map {
             Definition.Sense(partOfSpeech: $0.pos, translation: $0.text, audioURL: chinese ? YoudaoClient.voice($0.text, type: 2) : nil, gloss: $0.gloss)
         }
         guard !senses.isEmpty else { throw EngineError("模型未返回有效释义") }
-        let accents: [Definition.Pronunciation.Accent] = chinese ? [] : [.british, .american]
+        let accents: [Definition.Pronunciation.Accent] = chinese || foreign != nil ? [] : [.british, .american]
         let sounds = accents.map { accent in
             let ipa = (accent == .british ? entry.uk : entry.us)?.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
             return Definition.Pronunciation(accent: accent, phonetic: ipa, audioURL: YoudaoClient.voice(word, type: accent.rawValue))
         }
         let examples = (entry.examples ?? []).map { Definition.Example(sentence: $0.en, translation: $0.zh) }
         return Definition(word: word, pronunciations: sounds, pinyin: chinese ? entry.pinyin : nil,
-                          senses: senses, examples: examples, webTranslations: [], phrases: entry.phrases ?? [])
+                          senses: senses, examples: examples, webTranslations: [], phrases: entry.phrases ?? [], foreignLanguage: foreign)
     }
 }
