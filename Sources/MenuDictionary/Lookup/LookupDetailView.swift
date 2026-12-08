@@ -35,6 +35,7 @@ struct LookupDetailView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         TranslationHeading(title: "原文", icon: .alignLeft).font(.headline)
+                        LanguageMenu(model: model, side: .source)
                         Spacer()
                         EngineMenu().frame(maxWidth: 280, alignment: .trailing)
                     }
@@ -57,10 +58,10 @@ struct LookupDetailView: View {
                         .buttonStyle(.bordered)
                         .disabled(draft.isEmpty)
 
-                        Button("查询") { model.lookUp(trimmedDraft, retainResult: true) }
+                        Button("查询") { model.refresh(trimmedDraft) }
                             .buttonStyle(.borderedProminent)
                             .keyboardShortcut(.return, modifiers: .command)
-                            .help("查询（⌘↩）")
+                            .help("重新请求并更新缓存（⌘↩）")
                             .disabled(trimmedDraft.isEmpty)
                     }
                     .controlSize(.large)
@@ -82,7 +83,7 @@ struct LookupDetailView: View {
                         LookupResponseView(model: model, isReadingWindow: true) { range in
                             if key == visibleResultKey { sourceHighlight = range }
                         }
-                            .id(key)
+                            .id(model.resultRevision)
                             .disabled(!current)
                             .allowsHitTesting(current)
                             .accessibilityHidden(!current)
@@ -90,9 +91,7 @@ struct LookupDetailView: View {
                     } else if !trimmedDraft.isEmpty, model.query == trimmedDraft, model.hasDisplayContent {
                         LookupResponseView(model: model, isReadingWindow: true)
                     } else {
-                        TranslationHeading(title: "译文", icon: .language)
-                            .font(.headline)
-                            .foregroundStyle(.secondary)
+                        TargetHeading(model: model)
                     }
                 }
                 .animation(reduceMotion || trimmedDraft.isEmpty ? nil : .easeOut(duration: 0.17), value: visibleResultKey)
@@ -106,6 +105,9 @@ struct LookupDetailView: View {
         .tint(AppTheme.accent)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { if draft.isEmpty { editorFocused = true } }
+        .onChange(of: model.resultRevision) { sourceHighlight = nil }
+        .onChange(of: model.sourceOverride) { sourceHighlight = nil }
+        .onChange(of: model.target) { sourceHighlight = nil }
         .onChange(of: model.engines.revision) { _, _ in
             sourceHighlight = nil
             model.engineChanged(model.engines.refreshDraft ? trimmedDraft : "")

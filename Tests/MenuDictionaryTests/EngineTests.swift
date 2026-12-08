@@ -276,3 +276,10 @@ private func transport(_ api: EngineProtocol, key: String = "test") -> AITranspo
     try store.remove(engine)
     #expect(try keys.read(engine) == nil)
 }
+
+@Test func passagePromptPreservesStyleAndSpecifiesSelectedLanguage() {
+    let prompt = NumberedPassage.prompt("保留技术术语", target: .french)
+    #expect(prompt.contains("保留技术术语"))
+    #expect(prompt.contains("目标语言为法语"))
+    #expect(prompt.hasSuffix(NumberedPassage.format))
+}

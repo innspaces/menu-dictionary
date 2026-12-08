@@ -10,7 +10,14 @@ private final class PassageFixture: URLProtocol, @unchecked Sendable {
         let url = request.url!
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "q" }!.value!
         let body: String
+        let language = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "le" }?.value
         switch query {
+        case "The train leaves at nine." where language == "fr":
+            body = #"{"input":"The train leaves at nine.","fanyi":{"type":"fr2zh-CHS","tran":"火车九点开。"}}"#
+        case "The train leaves at nine.":
+            body = #"{"input":"The train leaves at nine.","meta":{"guessLanguage":"fr"},"fanyi":{"type":"en2zh-CHS","tran":"错误方向"}}"#
+        case "火车九点开。" where language == "ja":
+            body = #"{"input":"火车九点开。","fanyi":{"type":"zh-CHS2ja","tran":"列車は九時に出発します。"}}"#
         case "We are ready.": body = #"{"input":"We are ready.","fanyi":{"tran":"准备好了。出发吧！"}}"#
         case "We are ready. Go now!": body = #"{"input":"We are ready. Go now!","fanyi":{"tran":"整段译文"}}"#
         case "We are ready. Try again.": body = "{}"
@@ -67,4 +74,48 @@ private func passageClient() -> YoudaoClient {
     }
     #expect(result.translation.hasSuffix("启用editor.accessibilitySupport吗？"))
     #expect(result.sentencePairs.count == 2)
+}
+
+@Test func automaticTargetAndManualOverride() throws {
+    let french = PassageLanguage.detect("La lumière dorée du soleil couchant caresse doucement les toits de Paris.")
+    #expect(french == "fr")
+    #expect(PassageDirection(source: french, target: nil).target == .chinese)
+    #expect(PassageDirection(source: "zh", target: nil).target == .english)
+    #expect(PassageLanguage.youdaoCode("jap") == "ja")
+    #expect(PassageLanguage.youdaoCode("eng") == "en")
+    #expect(try PassageDirection(source: french, target: .english).steps() == [.french, .english])
+    #expect(try PassageDirection(source: "zh", target: .japanese).steps() == [.japanese])
+    #expect(throws: EngineError.self) { try PassageDirection(source: "zh", target: .italian).steps() }
+}
+
+@Test func serviceDetectionCorrectsDirectionAndKeepsManualTarget() async throws {
+    let client = passageClient()
+    let automatic = try await client.translatePassage("The train leaves at nine.", target: nil)
+    #expect(automatic.direction.source == "fr")
+    guard case .translation(let chinese) = automatic.result else {
+        Issue.record("未按接口识别的语种重查"); return
+    }
+    #expect(chinese.translation == "火车九点开。")
+    let manual = try await client.translatePassage("The train leaves at nine.", target: .japanese)
+    guard case .translation(let japanese) = manual.result else {
+        Issue.record("未保留指定目标语言"); return
+    }
+    #expect(japanese.translation == "列車は九時に出発します。")
+}
+
+@Test func manualSourceTakesPriorityUntilAutomaticIsRestored() async throws {
+    let client = passageClient()
+    let text = "The train leaves at nine."
+    let manual = try await client.translatePassage(text, source: .english, target: nil)
+    #expect(manual.direction.source == "en")
+    #expect(manual.direction.target == .chinese)
+    let automatic = try await client.translatePassage(text, source: nil, target: nil)
+    #expect(automatic.direction.source == "fr")
+}
+
+@Test func explicitSourceReplacesDetectionInAIPrompt() {
+    let prompt = NumberedPassage.prompt("保留术语", source: .french, target: .japanese)
+    #expect(prompt.contains("原文语言法语"))
+    #expect(prompt.contains("目标语言为日语"))
+    #expect(!prompt.contains("自动识别"))
 }

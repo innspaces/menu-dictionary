@@ -25,11 +25,25 @@ final class LookupModel {
         }
     }
 
-    let engines = EngineStore.shared
+    let engines: EngineStore
+    private(set) var resultRevision = 0
     private(set) var failedAI = false
     private(set) var usedYoudaoFallback = false
     private var resultEngine: Engine?
-    private(set) var query: String
+    private var isMainWindow = false
+    private var explicitPassage = false
+    private(set) var sourceOverride: PassageLanguage?
+    private(set) var target: PassageLanguage?
+    private(set) var detectedSource: String?
+    private(set) var query: String {
+        didSet {
+            if oldValue != query {
+                explicitPassage = false
+                detectedSource = isMainWindow ? PassageLanguage.detect(query) : nil
+            }
+        }
+    }
+
     private(set) var resultQuery: String?
     private(set) var content: Content = .menu
     private(set) var selectedIndex: Int?
@@ -38,10 +52,63 @@ final class LookupModel {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var fetching: Request?
 
-    init(client: YoudaoClient, initialQuery: String = "", onOpenPassage: @escaping (LookupModel, String) -> Void) {
+    init(client: YoudaoClient, initialQuery: String = "", engines: EngineStore = .shared, onOpenPassage: @escaping (LookupModel, String) -> Void) {
+        self.engines = engines
         query = initialQuery
         self.onOpenPassage = onOpenPassage
         self.client = client
+    }
+
+    var direction: PassageDirection { PassageDirection(source: sourceOverride?.rawValue ?? detectedSource, target: target) }
+    var usesYoudao: Bool { usedYoudaoFallback || engines.engine(for: .text) == nil }
+
+    /// 主窗口明确指定译文语言后，短语也按文本翻译，菜单栏候选仍按词条查询。
+    private func scopeFor(_ text: String, candidate: Bool = false) -> LookupScope {
+        if isMainWindow && !candidate {
+            let sentence = text.last.map { "。！？!?".contains($0) } == true
+            let phrase = text.contains(where: \.isWhitespace)
+            let selectedLanguage = sourceOverride != nil || target != nil
+            if explicitPassage || sentence || (phrase && (selectedLanguage || !["en", "zh"].contains(detectedSource ?? "en"))) {
+                return .text
+            }
+        }
+        return LookupScope(query: text, candidate: candidate)
+    }
+
+    func selectSource(_ language: PassageLanguage?) {
+        guard sourceOverride != language else { return }
+        sourceOverride = language
+        refreshDirection()
+    }
+
+    func selectTarget(_ language: PassageLanguage?) {
+        guard target != language else { return }
+        target = language
+        refreshDirection()
+    }
+
+    private func refreshDirection() {
+        if case .result(.translation) = content { explicitPassage = true }
+        engineChanged(query)
+    }
+
+    func prepareMainWindow(_ text: String) {
+        isMainWindow = true
+        detectedSource = PassageLanguage.detect(text)
+        if case .result(.translation) = content, resultEngine == nil, !usedYoudaoFallback,
+           !["en", "zh"].contains(detectedSource ?? "en") {
+            explicitPassage = true
+            resultQuery = nil
+        } else if resultQuery == text, case .result(let result) = content {
+            // 弹层已完成查询时，主窗口接手的第一份结果也应能在切换引擎后复用。
+            let key = cacheKey(text, scope: scopeFor(text), engine: resultEngine)
+            engines.lookupCache.store(.init(result: result, detectedSource: detectedSource), for: key)
+        }
+    }
+
+    private func cacheKey(_ text: String, scope: LookupScope, engine: Engine?) -> LookupCache.Key {
+        .init(text: text, scope: scope, engine: engine,
+              source: scope == .text ? sourceOverride : nil, target: scope == .text ? target : nil)
     }
 
     var showsMenu: Bool {
@@ -96,7 +163,7 @@ final class LookupModel {
             return
         }
         if case .result = content {
-            if resultQuery == text, resultEngine == engines.engine(for: LookupScope(query: text, candidate: false)) {
+            if resultQuery == text, resultEngine == engines.engine(for: scopeFor(text)) {
                 cancel()
                 return
             }
@@ -143,16 +210,23 @@ final class LookupModel {
     }
 
     /// 提交词条或文本。将已有预览带入独立窗口时直接沿用结果。
-    func lookUp(_ text: String, openIfTranslated: Bool = false, retainResult: Bool = false, candidate: Bool = false) {
+    func lookUp(_ text: String, openIfTranslated: Bool = false, candidate: Bool = false) {
         if resultQuery == text, query == text, task == nil, case .result(let result) = content,
-           resultEngine == engines.engine(for: LookupScope(query: text, candidate: candidate)) {
+           resultEngine == engines.engine(for: scopeFor(text, candidate: candidate)) {
             if openIfTranslated, case .translation = result { onOpenPassage(self, text) }
             return
         }
         query = text
         // 词条到达前保留候选画面，避免输入框下方先出现一帧空白。
-        if content.suggestions == nil && !retainResult { content = .idle }
+        if content.suggestions == nil { content = .idle }
         load(.lookup(text, openIfTranslated: openIfTranslated, candidate: candidate))
+    }
+
+    /// 用户主动查询时跳过当前结果和缓存，成功后替换旧值。
+    func refresh(_ text: String) {
+        guard !text.isEmpty else { return }
+        query = text
+        load(.lookup(text, openIfTranslated: false), force: true)
     }
 
     func engineChanged(_ text: String) {
@@ -167,15 +241,15 @@ final class LookupModel {
         load(request, useYoudao: true)
     }
 
-    func sentenceTranslation(_ text: String) async throws -> String? {
+    func sentenceTranslation(_ text: String, reverse: Bool) async throws -> String? {
         guard resultEngine == nil else { return nil }
-        return try await client.sentenceTranslation(for: text)
+        return try await client.sentenceTranslation(for: text, direction: direction, reverse: reverse)
     }
 
     /// 按出错前的查询方式重试。
     func retry() {
         guard task == nil, case .failed(let request, _) = content else { return }
-        load(request)
+        load(request, force: true)
     }
 
     /// 弹层关闭或查询替换时取消在途请求。
@@ -186,9 +260,8 @@ final class LookupModel {
     }
 
     /// 统一管理防抖、取消和结果发布，避免旧响应覆盖较新的输入。
-    private func load(_ request: Request, useYoudao: Bool = false, afterTyping isComposing: (@MainActor () -> Bool)? = nil) {
-        // 手动查询可以跳过停笔等待，已发出的同一请求则直接复用。
-        guard fetching != request else { return }
+    private func load(_ request: Request, useYoudao: Bool = false, force: Bool = false, afterTyping isComposing: (@MainActor () -> Bool)? = nil) {
+        guard force || fetching != request else { return }
         cancel()
         failedAI = false
         usedYoudaoFallback = false
@@ -201,11 +274,28 @@ final class LookupModel {
         // 查询、输入防抖和结果缓存使用同一分流规则。候选词即使包含空格也按单词查。
         let scope: LookupScope?
         if case .lookup(let query, _, let candidate) = request {
-            scope = LookupScope(query: query, candidate: candidate)
+            scope = scopeFor(query, candidate: candidate)
         } else {
             scope = nil
         }
         let engine = useYoudao ? nil : scope.flatMap { engines.engine(for: $0) }
+        let mainWindow = isMainWindow
+        let selectedSource = sourceOverride
+        let selectedTarget = target
+        let cacheKey: LookupCache.Key?
+        if mainWindow, let scope, case .lookup(let text, _, _) = request {
+            cacheKey = self.cacheKey(text, scope: scope, engine: engine)
+        } else {
+            cacheKey = nil
+        }
+        if !force, let cacheKey, let hit = engines.lookupCache.value(for: cacheKey) {
+            detectedSource = hit.detectedSource
+            resultEngine = engine
+            usedYoudaoFallback = useYoudao
+            finish(with: .result(hit.result), request: request)
+            return
+        }
+        let revision = engines.revision
         let keys = engines.keys
         task = Task { [weak self, client] in
             do {
@@ -233,16 +323,27 @@ final class LookupModel {
                         }
                         try Task.checkCancellation()
                         let translator = AITranslator(transport: AITransport(engine, key: key))
-                        lookup = try await translator.lookup(query, word: scope == .word) { [weak self] preview in
+                        if scope == .text {
+                            self?.detectedSource = PassageLanguage.detect(query)
+                        }
+                        lookup = try await translator.lookup(query, word: scope == .word, source: selectedSource, target: self?.direction.target) { [weak self] preview in
                             guard !Task.isCancelled else { return }
                             self?.content = .translating(preview)
                         }
+                    } else if mainWindow && scope == .text {
+                        let response = try await client.translatePassage(query, source: selectedSource, target: selectedTarget)
+                        try Task.checkCancellation()
+                        if selectedSource == nil { self?.detectedSource = response.direction.source }
+                        lookup = response.result
                     } else {
                         lookup = try await client.lookup(query)
                     }
                     result = lookup.map(Content.result) ?? .empty("没有找到释义或译文")
                 }
                 try Task.checkCancellation()
+                if let self, let cacheKey, case .result(let value) = result, self.engines.revision == revision {
+                    self.engines.lookupCache.store(.init(result: value, detectedSource: self.detectedSource), for: cacheKey)
+                }
                 self?.resultEngine = engine
                 self?.usedYoudaoFallback = useYoudao
                 self?.finish(with: result, request: request)
@@ -255,6 +356,8 @@ final class LookupModel {
                 if engine != nil {
                     self?.failedAI = true
                     message = AITransport.message(error)
+                } else if let error = error as? EngineError {
+                    message = error.message
                 } else if error is DecodingError {
                     message = "暂时无法解析有道返回的数据"
                 } else if (error as? URLError)?.code == .badServerResponse {
@@ -271,6 +374,7 @@ final class LookupModel {
     private func finish(with content: Content, request: Request) {
         if case .lookup(let query, _, _) = request, case .result = content {
             resultQuery = query
+            resultRevision += 1
         } else {
             resultQuery = nil
         }

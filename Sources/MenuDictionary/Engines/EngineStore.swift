@@ -24,7 +24,7 @@ enum LookupScope: String, Codable, CaseIterable, Sendable {
 
 struct Engine: Codable, Identifiable, Equatable, Sendable {
     static let wordDefault = "你是中英双语词典。提供准确、简洁的常用释义、词性、常用搭配和三个自然的双语例句。英文词条提供英美音标。中文词条提供带调拼音、英文译词和简短中文说明。不确定的音标不要编造。"
-    static let passageDefault = "你是专业中英翻译。英文译成简体中文，中文译成英文。结合上下文，自然准确地表达，保留代码、变量名、配置项、URL、产品名称、专业术语和段落结构。不添加解释。"
+    static let passageDefault = "你是专业翻译。按指定目标语言翻译。结合上下文，自然准确地表达，保留代码、变量名、配置项、URL、产品名称、专业术语和段落结构。不添加解释。"
     var id = UUID().uuidString
     var name = "自定义 API"
     var api = EngineProtocol.openAI
@@ -84,6 +84,7 @@ final class EngineStore {
     static let shared = EngineStore()
     private let defaults: UserDefaults
     let keys: EngineKeys
+    let lookupCache = LookupCache()
     private(set) var saved: [Engine]
     private(set) var selected: Engine?
     // 更新同一配置的密钥也要重新查询。删除配置时只清空结果，避免把旧草稿发送给其他服务。
@@ -128,6 +129,7 @@ final class EngineStore {
         else { next.append(engine) }
         let data = try JSONEncoder().encode(next)
         try keys.write(key, for: engine)
+        lookupCache.remove(engineID: engine.id)
         persist(next, data: data)
         select(engine)
     }
@@ -137,6 +139,7 @@ final class EngineStore {
         let next = saved.filter { $0.id != engine.id }
         let data = try JSONEncoder().encode(next)
         try keys.remove(engine.id)
+        lookupCache.remove(engineID: engine.id)
         persist(next, data: data)
         if selected?.id == engine.id { select(nil, refresh: false) }
     }

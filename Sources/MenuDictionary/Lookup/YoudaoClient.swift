@@ -27,10 +27,13 @@ struct YoudaoClient: Sendable {
 
     /// 在同一次查询里获取英汉或汉英词条、例句与整句翻译。
     func lookup(_ query: String) async throws -> LookupResult? {
-        // 接口按单行处理查询，界面仍保留用户原文的段落。
+        let intent = LookupIntent(query)
+        if intent == .passage {
+            return try await translatePassage(query, target: nil).result
+        }
         let requestText = query.split(whereSeparator: \.isNewline).joined(separator: " ")
         let isChineseTerm = query.range(of: #"^\p{Han}+$"#, options: .regularExpression) != nil
-        if isChineseTerm, LookupIntent(query) != .passage {
+        if isChineseTerm {
             // 完整汉英词典包含带调拼音、逐条回译和网络释义；未收录的输入继续查简明词典或整句翻译。
             let entry = try? await request(
                 "jsonapi",
@@ -42,14 +45,10 @@ struct YoudaoClient: Sendable {
                 return .definition(definition)
             }
         }
-        let passage = LookupIntent(query) == .passage
-        let isEnglishEntry = query.range(of: #"\p{Latin}"#, options: .regularExpression) != nil && !passage
+        let isEnglishEntry = query.range(of: #"\p{Latin}"#, options: .regularExpression) != nil
         let response: LookupResponse
         do {
             response = try await dictionaryResponse(for: requestText)
-        } catch let error as DecodingError where passage {
-            guard let result = try await translateBySentence(query) else { throw error }
-            return result
         } catch is DecodingError where isChineseTerm {
             return try await exactSuggestedDefinition(for: query)
         } catch is DecodingError where isEnglishEntry {
@@ -64,15 +63,31 @@ struct YoudaoClient: Sendable {
            echo.caseInsensitiveCompare(requestText) != .orderedSame {
             return try await fullEnglishLookup(for: query)
         }
-        if passage, (response.translation?.input ?? response.input) != requestText {
-            return try await translateBySentence(query)
+        return lookupResult(from: response, query: query)
+    }
+
+    /// 先用本机识别结果选择词典，再用同一响应的语种校正方向。方向一致时复用首个译文。
+    func translatePassage(_ query: String, source: PassageLanguage? = nil, target: PassageLanguage?) async throws -> (direction: PassageDirection, result: LookupResult?) {
+        let text = query.split(whereSeparator: \.isNewline).joined(separator: " ")
+        var direction = PassageDirection(source: source?.rawValue ?? PassageLanguage.detect(text), target: target)
+        let initial = (try? direction.steps().first) ?? .english
+        do {
+            let first = try await translationResponse(text, language: initial.rawValue)
+            if source == nil, (first.fanyi?.input ?? first.input) == text,
+               let detected = PassageLanguage.youdaoCode(first.meta?.guessLanguage) {
+                direction = PassageDirection(source: detected, target: target)
+            }
+            if let value = try await sentenceTranslation(for: text, direction: direction, first: (initial, first)) {
+                return (direction, .translation(TextTranslation(source: query, translation: value)))
+            }
+        } catch is DecodingError {
+            // 整段返回结构异常时继续尝试逐句翻译。
         }
-        if let result = lookupResult(from: response, query: query) { return result }
-        return passage ? try await translateBySentence(query) : nil
+        return (direction, try await translateBySentence(query, direction: direction))
     }
 
     /// 整段串词或缺少译文时逐句重试。只交付完整结果，避免漏句或混入其他词条。
-    private func translateBySentence(_ query: String) async throws -> LookupResult? {
+    private func translateBySentence(_ query: String, direction: PassageDirection) async throws -> LookupResult? {
         let sentences = PassageSentence.split(query)
         guard sentences.count > 1 else { return nil }
         var cache: [String: String] = [:]
@@ -81,7 +96,7 @@ struct YoudaoClient: Sendable {
             try Task.checkCancellation()
             let text = sentence.text.split(whereSeparator: \.isNewline).joined(separator: " ")
             if cache[text] == nil {
-                cache[text] = try await translateFragment(text)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                cache[text] = try await translateFragment(text, direction: direction)?.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             guard let value = cache[text], !value.isEmpty else { return nil }
             translated.append((sentence, value))
@@ -90,10 +105,10 @@ struct YoudaoClient: Sendable {
     }
 
     /// 有道会把点分驼峰配置名拆成两句话。仅在占位符完整返回时还原，否则按原句查询。
-    private func translateFragment(_ text: String) async throws -> String? {
+    private func translateFragment(_ text: String, direction: PassageDirection) async throws -> String? {
         let identifiers = text.matches(of: /\b[A-Za-z_]\w*(?:\.\w+)*\.[a-z]\w*[A-Z]\w*\b/)
         guard !identifiers.isEmpty, !text.localizedCaseInsensitiveContains("QCVAR") else {
-            return try await sentenceTranslation(for: text)
+            return try await sentenceTranslation(for: text, direction: direction)
         }
         var masked = text
         var replacements: [(String, String)] = []
@@ -102,7 +117,7 @@ struct YoudaoClient: Sendable {
             replacements.append((token, String(text[match.range])))
             masked.replaceSubrange(match.range, with: token)
         }
-        if var translation = try await sentenceTranslation(for: masked) {
+        if var translation = try await sentenceTranslation(for: masked, direction: direction) {
             // 从较长编号开始替换，防止第一个标记匹配到第十个标记。
             for (token, original) in replacements.reversed() where translation.components(separatedBy: token).count == 2 {
                 translation = translation.replacingOccurrences(of: token, with: original)
@@ -111,7 +126,7 @@ struct YoudaoClient: Sendable {
                replacements.allSatisfy({ translation.contains($0.1) }) { return translation }
         }
         try Task.checkCancellation()
-        return try await sentenceTranslation(for: text)
+        return try await sentenceTranslation(for: text, direction: direction)
     }
 
     /// 简明接口偶尔成功返回其他词条；完整词典只重查一次，同时核对回显与词头。
@@ -129,16 +144,39 @@ struct YoudaoClient: Sendable {
     }
 
     /// 单句对照只读取翻译字段，并核对接口回显，避免将纠错或其他词条当作译文。
-    func sentenceTranslation(for query: String) async throws -> String? {
-        let response: SentenceResponse = try await request(
+    func sentenceTranslation(for query: String, direction: PassageDirection, reverse: Bool = false) async throws -> String? {
+        try await sentenceTranslation(for: query, direction: direction, reverse: reverse, first: nil)
+    }
+
+    private func sentenceTranslation(for query: String, direction: PassageDirection, reverse: Bool = false, first: (PassageLanguage, SentenceResponse)?) async throws -> String? {
+        let steps = try direction.steps()
+        var value = query
+        var fromChinese = reverse ? direction.target == .chinese : direction.source == "zh"
+        for (index, language) in (reverse ? Array(steps.reversed()) : steps).enumerated() {
+            try Task.checkCancellation()
+            let code = language.rawValue
+            let expected = fromChinese ? "zh-CHS2" + code : code + "2zh-CHS"
+            let response: SentenceResponse
+            if index == 0, let first, first.0 == language {
+                response = first.1
+            } else {
+                response = try await translationResponse(value, language: code)
+            }
+            guard let answer = response.fanyi, answer.type == nil || answer.type == expected,
+                  (answer.input ?? response.input) == value, !answer.text.trimmed.isEmpty else { return nil }
+            value = answer.text
+            fromChinese.toggle()
+        }
+        return value
+    }
+
+    private func translationResponse(_ query: String, language: String) async throws -> SentenceResponse {
+        try await request(
             "jsonapi_s",
-            parameters: ["q": query, "doctype": "json", "jsonversion": "4",
+            parameters: ["q": query, "le": language, "doctype": "json", "jsonversion": "4",
                          "dicts": #"{"count":4,"dicts":[["fanyi"]]}"#],
             as: SentenceResponse.self
         )
-        guard let answer = response.fanyi, (answer.input ?? response.input) == query,
-              !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return answer.text
     }
 
     private func dictionaryResponse(for text: String) async throws -> LookupResponse {
@@ -286,6 +324,8 @@ private struct SuggestionResponse: Decodable {
 }
 
 private struct SentenceResponse: Decodable {
+    struct Metadata: Decodable { let guessLanguage: String? }
+    let meta: Metadata?
     let input: String?
     let fanyi: LookupResponse.Translation?
 }
@@ -409,9 +449,10 @@ private struct LookupResponse: Decodable {
     struct Translation: Decodable {
         let input: String?
         let text: String
+        let type: String?
 
         enum CodingKeys: String, CodingKey {
-            case input
+            case input, type
             case text = "tran"
         }
     }

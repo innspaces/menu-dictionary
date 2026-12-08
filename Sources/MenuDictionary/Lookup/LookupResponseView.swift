@@ -16,6 +16,15 @@ struct LookupResponseView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if isReadingWindow {
+                switch content {
+                case .translating, .failed, .empty:
+                    TargetHeading(model: model)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 8)
+                default: EmptyView()
+                }
+            }
             if model.usedYoudaoFallback {
                 Text("本次使用有道").font(.caption).foregroundStyle(.secondary)
             }
@@ -31,7 +40,7 @@ struct LookupResponseView: View {
             DefinitionView(definition: definition, isReadingWindow: isReadingWindow)
                 .id(definition.word)
         case .result(.translation(let translation)):
-            TextTranslationView(result: translation, isReadingWindow: isReadingWindow, onHighlight: onHighlight, translate: model.sentenceTranslation)
+            TextTranslationView(result: translation, isReadingWindow: isReadingWindow, onHighlight: onHighlight, translate: model.sentenceTranslation, model: isReadingWindow ? model : nil)
                 .id(translation.source)
         case .empty(let message):
             Text(message)

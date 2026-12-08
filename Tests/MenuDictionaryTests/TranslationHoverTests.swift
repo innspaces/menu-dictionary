@@ -14,7 +14,7 @@ private struct HoverFixture: View {
         VStack {
             SourceTextEditor(text: $text, focus: $focused, maximumHeight: 100, highlight: highlight)
             TextTranslationView(result: translation, isReadingWindow: true, onHighlight: { highlight = $0 },
-                                translate: { _ in "第一句。\n第二句。" })
+                                translate: { _, _ in "第一句。\n第二句。" })
         }
     }
 }

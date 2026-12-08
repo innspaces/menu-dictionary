@@ -9,6 +9,7 @@ final class LookupDetailWindow: NSObject, NSWindowDelegate {
     private var model: LookupModel?
 
     func present(_ model: LookupModel, query: String) {
+        model.prepareMainWindow(query)
         if !model.usedYoudaoFallback { model.lookUp(query) }
         display(model)
     }
@@ -20,6 +21,7 @@ final class LookupDetailWindow: NSObject, NSWindowDelegate {
             return
         }
         let model = LookupModel(client: client) { _, _ in }
+        model.prepareMainWindow("")
         display(model)
     }
 

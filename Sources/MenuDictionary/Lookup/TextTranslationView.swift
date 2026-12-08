@@ -4,7 +4,8 @@ struct TextTranslationView: View {
     let result: TextTranslation
     let isReadingWindow: Bool
     let onHighlight: (NSRange?) -> Void
-    let translate: (String) async throws -> String?
+    let translate: (String, Bool) async throws -> String?
+    var model: LookupModel? = nil
     @State private var hovered: NSRange?
     @State private var pairs: [NSRange: NSRange] = [:]
     @State private var checkedLines = false
@@ -25,9 +26,13 @@ struct TextTranslationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: isReadingWindow ? 14 : 8) {
             HStack {
-                TranslationHeading(title: "译文", icon: .language)
-                    .font(isReadingWindow ? .headline : .system(size: 15, weight: .medium))
-                    .foregroundStyle(.secondary)
+                if let model {
+                    TargetHeading(model: model)
+                } else {
+                    TranslationHeading(title: "译文", icon: .language)
+                        .font(isReadingWindow ? .headline : .system(size: 15, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
                 if isReadingWindow, result.alignment.source.count > 1 {
                     Text(hovered != nil && unavailable == hovered ? "这句暂无可靠对照" : "指向译文查看原文")
                         .font(.caption).foregroundStyle(.secondary)
@@ -66,7 +71,7 @@ struct TextTranslationView: View {
             do {
                 try await Task.sleep(for: .milliseconds(100))
                 if !checkedLines {
-                    let lines = try? await translate(result.alignment.lineSeparatedSource)
+                    let lines = try? await translate(result.alignment.lineSeparatedSource, false)
                     try Task.checkCancellation()
                     if let lines {
                         checkedLines = true
@@ -83,7 +88,7 @@ struct TextTranslationView: View {
                 // 整段没有给出可靠对应时，只用能唯一回译到原文的句子。
                 let reverse = SentenceAlignment(source: result.translation, translation: result.source)
                 guard let sentence = reverse.sentence(at: hovered.location) else { return }
-                let backTranslation = try await translate(sentence.text)
+                let backTranslation = try await translate(sentence.text, true)
                 try Task.checkCancellation()
                 if let backTranslation, case .inPassage(let source) = reverse.match(backTranslation, for: sentence) {
                     pairs[hovered] = source
