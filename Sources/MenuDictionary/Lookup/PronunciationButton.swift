@@ -7,43 +7,52 @@ struct PronunciationButton: View {
     let label: String
     let url: URL
     let playback: PronunciationPlayer
+    var accentTitle: String? = nil
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var startedAt: Date? {
-        guard let playing = playback.playing, playing.url == url else { return nil }
-        return playing.startedAt
-    }
+    private var active: Bool { playback.playing == url }
 
     var body: some View {
         Button { playback.play(url) } label: {
-            ZStack {
-                if let startedAt, !reduceMotion {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                        let elapsed = max(0, context.date.timeIntervalSince(startedAt))
-                        ZStack {
-                            TablerIcon.volumeBody.sized(20)
-                            TablerIcon.volumeInnerWave.sized(20).opacity(waveOpacity(at: elapsed))
-                            TablerIcon.volumeOuterWave.sized(20).opacity(waveOpacity(at: elapsed - 0.14))
-                        }
-                    }
-                    .transition(.opacity)
-                } else {
-                    TablerIcon.volume.sized(20)
-                        .transition(.opacity)
+            HStack(spacing: 6) {
+                if let accentTitle {
+                    Text(accentTitle).font(.system(size: 14, weight: .medium))
                 }
+                waves
             }
-            .foregroundStyle(hovering || startedAt != nil ? AppTheme.accent : .secondary)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: startedAt != nil)
-            .frame(width: 30, height: 28)
-            .background(AppTheme.accent.opacity(hovering ? 0.14 : 0), in: .rect(cornerRadius: 6))
+            .foregroundStyle(hovering || active ? AppTheme.accentText : .secondary)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: active)
+            .padding(.horizontal, accentTitle == nil ? 5 : 7)
+            .frame(height: 30)
+            .background(AppTheme.selection.opacity(hovering || active ? 1 : 0), in: .rect(cornerRadius: 8))
             .contentShape(.rect)
         }
         .buttonStyle(SpeakerPressStyle(reduceMotion: reduceMotion))
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
-        .accessibilityValue(startedAt == nil ? "" : "正在播放")
+        .accessibilityValue(!active ? "" : "正在播放")
+    }
+
+    private var waves: some View {
+        ZStack {
+            if active, !reduceMotion {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                    let elapsed = playback.playbackTime
+                    ZStack {
+                        TablerIcon.volumeBody.sized(20)
+                        TablerIcon.volumeInnerWave.sized(20).opacity(waveOpacity(at: elapsed))
+                        TablerIcon.volumeOuterWave.sized(20).opacity(waveOpacity(at: elapsed - 0.14))
+                    }
+                }
+                .transition(.opacity)
+            } else {
+                TablerIcon.volume.sized(20)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: 20, height: 20)
     }
 
     /// 两道声波沿同一节奏依次亮起，下载等待期间保持静止。

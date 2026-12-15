@@ -3,7 +3,7 @@ import SwiftUI
 /// 让菜单和联想按内容取高，词条保留独立滚动区。所有状态共用顶部输入框。
 struct LookupView: View {
     static let width: CGFloat = 308
-    private let readingHeight: CGFloat = 348
+    private let readingHeight: CGFloat = 388
     let model: LookupModel
     let preferences: Preferences
     let dismissPanel: () -> Void
@@ -21,7 +21,7 @@ struct LookupView: View {
     var body: some View {
         VStack(spacing: 8) {
             LookupSearchField(
-                query: Binding(get: { model.query }, set: { model.updateQuery($0) }),
+                query: Binding(get: { model.panelQuery }, set: { model.updateQuery($0) }),
                 focus: $searchFocused,
                 onSubmit: model.submit
             )
@@ -58,20 +58,26 @@ struct LookupView: View {
             // 只有输入框下方的内容交叠过渡；面板按最终高度定位一次。
             ZStack(alignment: .topLeading) {
                 if let entries {
-                    ScrollView {
-                        SuggestionList(entries: entries, selectedIndex: model.selectedIndex) { suggestion in
-                            model.open(suggestion)
-                            searchFocused = true
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            SuggestionList(entries: entries, selectedIndex: model.selectedIndex) { suggestion in
+                                model.open(suggestion)
+                                searchFocused = true
+                            }
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .onChange(of: model.selectedIndex) { _, index in
+                            if let index { proxy.scrollTo(index) }
                         }
                     }
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))
                 } else {
                     LookupResponseView(model: model)
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .identity))
+                        .transition(.asymmetric(insertion: .opacity, removal: .identity))
                         .zIndex(1)
                 }
             }
-            .animation(showsDetail && !reduceMotion ? .easeOut(duration: 0.17) : nil, value: showsDetail)
+            .animation(showsDetail && !reduceMotion ? .easeOut(duration: 0.13) : nil, value: showsDetail)
             .frame(idealHeight: height, maxHeight: height, alignment: .topLeading)
             .clipped()
         } else {

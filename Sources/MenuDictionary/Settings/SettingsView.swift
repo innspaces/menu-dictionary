@@ -13,7 +13,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 4) {
             MenuActionRow("显示主窗口", icon: .mainWindow, action: onShowMainWindow)
                 .accessibilityIdentifier("settings.mainWindow")
-            EngineMenu(panel: true, beforeManage: dismissPanel)
+            EngineMenu(beforeManage: dismissPanel)
             MenuSeparator().padding(.horizontal, 8)
             HStack(spacing: 10) {
                 TablerIcon.contrast.sized(18)

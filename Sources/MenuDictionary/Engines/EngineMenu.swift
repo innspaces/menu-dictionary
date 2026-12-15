@@ -1,8 +1,7 @@
 import SwiftUI
 
 struct EngineMenu: View {
-    var panel = false
-    var beforeManage: () -> Void = {}
+    let beforeManage: () -> Void
     private let store = EngineStore.shared
     @State private var hovered = false
 
@@ -11,17 +10,15 @@ struct EngineMenu: View {
     var body: some View {
         Button(action: showMenu) {
             HStack(spacing: 10) {
-                if panel {
-                    TablerIcon.language.sized(18)
-                    Text("翻译引擎").fixedSize()
-                    Spacer(minLength: 6)
-                }
+                TablerIcon.language.sized(18)
+                Text("翻译引擎").fixedSize()
+                Spacer(minLength: 6)
                 Text(label).lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(store.selected == nil ? Color.secondary : AppTheme.accent)
+                    .foregroundStyle(store.selected == nil ? Color.secondary : AppTheme.accentText)
                 Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: panel ? .infinity : nil, minHeight: panel ? 36 : 26)
+            .frame(maxWidth: .infinity, minHeight: 36)
             .background(.primary.opacity(hovered ? 0.09 : 0), in: .rect(cornerRadius: 8))
             .contentShape(.rect)
         }
@@ -30,13 +27,13 @@ struct EngineMenu: View {
         .onHover { hovered = $0 }
         .accessibilityLabel("翻译引擎，" + label)
         .accessibilityIdentifier("engine.menu")
-        .help("切换引擎会重新查询主窗口中的原文。联想始终使用有道。")
+        .help("切换引擎时优先使用缓存，未命中时重新翻译。联想始终使用有道。")
     }
 
     private var label: String {
         guard let engine = store.selected else { return "有道词典" }
         let scope = engine.scopes?.first.map { " · 仅" + $0.title } ?? ""
-        return engine.name + (panel ? "" : " · " + engine.model) + scope
+        return engine.name + scope
     }
 
     /// 用整行按钮定位系统菜单，避免 macOS 将自定义标签收窄为标准弹出按钮。
@@ -66,7 +63,7 @@ struct EngineMenu: View {
         menu.addItem(EngineAction(manageTitle) { openSettings = true })
         guard let view = anchor.view, let window = view.window else { return }
         let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
-        let point = panel ? NSPoint(x: frame.maxX, y: frame.maxY) : NSPoint(x: frame.maxX - menu.size.width, y: frame.minY)
+        let point = NSPoint(x: frame.maxX, y: frame.maxY)
         menu.popUp(positioning: nil, at: point, in: nil)
         // 菜单关闭会恢复原窗口焦点，等它完成后再激活设置窗口。
         if openSettings {

@@ -30,6 +30,13 @@ final class LookupModel {
     private(set) var failedAI = false
     private(set) var usedYoudaoFallback = false
     private var resultEngine: Engine?
+    private var resultScope: LookupScope?
+    // 没有预览时跟随默认设置，预览中的 nil 引擎则明确表示有道。
+    private struct TranslationPreview {
+        let engine: Engine?
+        var awaitingInput: Bool
+    }
+    private var preview: TranslationPreview?
     private var isMainWindow = false
     private var explicitPassage = false
     private(set) var sourceOverride: PassageLanguage?
@@ -38,6 +45,8 @@ final class LookupModel {
     private(set) var query: String {
         didSet {
             if oldValue != query {
+                if query.isEmpty || preview?.awaitingInput == false { preview = nil }
+                usedYoudaoFallback = false
                 explicitPassage = false
                 detectedSource = isMainWindow ? PassageLanguage.detect(query) : nil
             }
@@ -60,7 +69,49 @@ final class LookupModel {
     }
 
     var direction: PassageDirection { PassageDirection(source: sourceOverride?.rawValue ?? detectedSource, target: target) }
-    var usesYoudao: Bool { usedYoudaoFallback || engines.engine(for: .text) == nil }
+    var usesYoudao: Bool { displayedEngineID == nil }
+
+    private func effectiveEngine(for scope: LookupScope) -> Engine? {
+        if scope == .text, let preview { return preview.engine }
+        return engines.engine(for: scope)
+    }
+
+    /// 引擎是否可选取决于配置，缓存只决定切换时是否需要请求。
+    var translationEngines: [Engine?] {
+        guard isMainWindow, query.isEmpty || resultScope == .text else { return [] }
+        return [nil] + engines.quickChoices.filter { $0.includes(.text) }.map(Optional.some)
+    }
+
+    var displayedEngineID: String? { usedYoudaoFallback ? nil : effectiveEngine(for: .text)?.id }
+
+    var supportsYoudaoComparison: Bool {
+        (sourceOverride?.supportsYoudao ?? true) && direction.target.supportsYoudao
+    }
+
+    func compareTranslation(using engine: Engine?) {
+        guard displayedEngineID != engine?.id, translationEngines.contains(engine),
+              engine != nil || supportsYoudaoComparison else { return }
+        preview = TranslationPreview(engine: engine, awaitingInput: query.isEmpty)
+        explicitPassage = !query.isEmpty
+        reload(query)
+    }
+
+    // 删除临时对照的自定义引擎时，全局默认值没有变化，也不能把原文自动转发给其他服务。
+    func discardRemovedPreview() {
+        guard let engine = preview?.engine, !engines.saved.contains(where: { $0.id == engine.id }) else { return }
+        engineChanged("")
+    }
+
+    /// 保留悬停时核实的对应范围。旧视图的异步结果不能写回新查询。
+    func rememberPairs(_ pairs: [NSRange: NSRange], revision: Int) {
+        guard !pairs.isEmpty, revision == resultRevision, let text = resultQuery, text == query,
+              let resultScope, case .result(.translation(let current)) = content else { return }
+        let key = cacheKey(text, scope: resultScope, engine: resultEngine)
+        guard let hit = engines.lookupCache.peek(key), case .translation(var cached) = hit.result,
+              current.translation == cached.translation else { return }
+        cached.sentencePairs.merge(pairs) { existing, _ in existing }
+        engines.lookupCache.store(.init(result: .translation(cached), detectedSource: hit.detectedSource), for: key)
+    }
 
     /// 主窗口明确指定译文语言后，短语也按文本翻译，菜单栏候选仍按词条查询。
     private func scopeFor(_ text: String, candidate: Bool = false) -> LookupScope {
@@ -80,7 +131,7 @@ final class LookupModel {
         guard sourceOverride != language else { return }
         sourceOverride = language
         explicitPassage = false
-        engineChanged(query)
+        reload(query)
     }
 
     func selectTarget(_ language: PassageLanguage?) {
@@ -91,7 +142,7 @@ final class LookupModel {
 
     private func refreshDirection() {
         if case .result(.translation) = content { explicitPassage = true }
-        engineChanged(query)
+        reload(query)
     }
 
     func prepareMainWindow(_ text: String) {
@@ -104,6 +155,7 @@ final class LookupModel {
         } else if resultQuery == text, case .result(let result) = content {
             // 弹层已完成查询时，主窗口接手的第一份结果也应能在切换引擎后复用。
             let key = cacheKey(text, scope: scopeFor(text), engine: resultEngine)
+            resultScope = key.scope
             engines.lookupCache.store(.init(result: result, detectedSource: detectedSource), for: key)
         }
     }
@@ -116,6 +168,12 @@ final class LookupModel {
     var showsMenu: Bool {
         if case .menu = content { return true }
         return false
+    }
+
+    /// 菜单栏只显示单行，回车提交时仍用原始段落和换行。
+    var panelQuery: String {
+        guard query.contains(where: \.isNewline) else { return query }
+        return query.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " ")
     }
 
     /// 保留输入，仅清除结果、选中项和正在进行的查询。
@@ -135,7 +193,7 @@ final class LookupModel {
     /// 根据用户输入刷新联想，结果返回后再替换当前内容。
     func updateQuery(_ value: String) {
         // 原生编辑器在恢复选区时也会回写相同文本，此时仍停留在菜单。
-        guard query != value else { return }
+        guard query != value, panelQuery != value else { return }
         query = value
         if value.isEmpty {
             showMenu()
@@ -145,10 +203,11 @@ final class LookupModel {
         if case .translating = content { content = .idle }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         // 长文本只在用户提交时查询，避免把整段文字反复发送给联想接口。
-        guard !trimmed.isEmpty, trimmed.count <= 48, !trimmed.contains(where: \.isNewline) else {
+        let isPassage = !trimmed.isEmpty && LookupIntent(trimmed) == .passage
+        guard !trimmed.isEmpty, trimmed.count <= 48, !isPassage else {
             cancel()
             selectedIndex = nil
-            content = .idle
+            content = isPassage ? .empty("按回车在主窗口翻译") : .idle
             return
         }
         load(.suggestions(trimmed))
@@ -165,7 +224,7 @@ final class LookupModel {
             return
         }
         if case .result = content {
-            if resultQuery == text, resultEngine == engines.engine(for: scopeFor(text)) {
+            if resultQuery == text, resultEngine == effectiveEngine(for: scopeFor(text)) {
                 cancel()
                 return
             }
@@ -214,7 +273,7 @@ final class LookupModel {
     /// 提交词条或文本。将已有预览带入独立窗口时直接沿用结果。
     func lookUp(_ text: String, openIfTranslated: Bool = false, candidate: Bool = false) {
         if resultQuery == text, query == text, task == nil, case .result(let result) = content,
-           resultEngine == engines.engine(for: scopeFor(text, candidate: candidate)) {
+           resultEngine == effectiveEngine(for: scopeFor(text, candidate: candidate)) {
             if openIfTranslated, case .translation = result { onOpenPassage(self, text) }
             return
         }
@@ -232,7 +291,13 @@ final class LookupModel {
     }
 
     func engineChanged(_ text: String) {
+        preview = nil
+        reload(text)
+    }
+
+    private func reload(_ text: String) {
         cancel()
+        usedYoudaoFallback = false
         content = .idle
         resultQuery = nil
         if !text.isEmpty { lookUp(text) }
@@ -266,7 +331,7 @@ final class LookupModel {
         guard force || fetching != request else { return }
         cancel()
         failedAI = false
-        usedYoudaoFallback = false
+        usedYoudaoFallback = useYoudao
         if case .lookup(let text, _, _) = request, case .suggestions(let entries) = content {
             selectedIndex = entries.firstIndex { $0.entry == text }
         } else {
@@ -280,7 +345,9 @@ final class LookupModel {
         } else {
             scope = nil
         }
-        let engine = useYoudao ? nil : scope.flatMap { engines.engine(for: $0) }
+        let engine = useYoudao ? nil : scope.flatMap { effectiveEngine(for: $0) }
+        // 等待响应、流式输出和请求失败时也允许切回其他文本引擎。
+        resultScope = scope
         let mainWindow = isMainWindow
         let selectedSource = sourceOverride
         let selectedTarget = target
@@ -291,9 +358,9 @@ final class LookupModel {
             cacheKey = nil
         }
         if !force, let cacheKey, let hit = engines.lookupCache.value(for: cacheKey) {
+            if scope == .text { preview?.awaitingInput = false }
             detectedSource = hit.detectedSource
             resultEngine = engine
-            usedYoudaoFallback = useYoudao
             finish(with: .result(hit.result), request: request)
             return
         }
@@ -309,6 +376,8 @@ final class LookupModel {
                     try await Task.sleep(for: .milliseconds(160))
                 }
                 try Task.checkCancellation()
+                // 空白窗口预选的引擎一直保留到首次文本查询，避免打第二个字时就复位。
+                if scope == .text { self?.preview?.awaitingInput = false }
                 self?.fetching = request
                 let result: Content
                 switch request {
@@ -347,7 +416,6 @@ final class LookupModel {
                     self.engines.lookupCache.store(.init(result: value, detectedSource: self.detectedSource), for: cacheKey)
                 }
                 self?.resultEngine = engine
-                self?.usedYoudaoFallback = useYoudao
                 self?.finish(with: result, request: request)
                 if case .lookup(let text, true, _) = request, case .result(.translation) = result, let self {
                     self.onOpenPassage(self, text)

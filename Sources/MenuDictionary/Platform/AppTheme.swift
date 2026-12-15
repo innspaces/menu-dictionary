@@ -24,6 +24,12 @@ enum AppTheme {
     static let muted = color(0x52525B, 0xA1A1AA)
     static let field = color(0xF4F4F5, 0x27272A)
     static let border = color(0xE4E4E7, 0x3F3F46)
+    // 蓝色小字在深色玻璃上提高亮度。填充和焦点仍使用原主题色。
+    static let accentText = color(0x304CDB, 0xA1B4FF)
+    static let selection = color(0x3B5BFF, 0x637BFF).opacity(0.14)
+    static let readingBackground = color(0xFBFCFE, 0x202126)
+    static let editorBackground = color(0xF2F4F8, 0x292B31)
+    static let activeTab = color(0xFFFFFF, 0x505158)
 
     private static func color(_ light: Int, _ dark: Int) -> Color {
         func rgb(_ value: Int) -> NSColor {

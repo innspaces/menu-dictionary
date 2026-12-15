@@ -1,5 +1,52 @@
 import SwiftUI
 
+struct TranslationBar: View {
+    let model: LookupModel
+    @Binding var pinnedSource: NSRange?
+    let hint: String?
+
+    private var translation: TextTranslation? {
+        guard model.resultQuery == model.query, case .result(.translation(let result)) = model.content else { return nil }
+        return result
+    }
+
+    var body: some View {
+        let choices = model.translationEngines
+        let hasTabs = choices.count > 1
+        HStack(spacing: 8) {
+            TargetHeading(model: model).fixedSize()
+            if pinnedSource != nil {
+                Button { pinnedSource = nil } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pin.fill")
+                        Text(hint ?? "已锁定").lineLimit(1)
+                        TablerIcon.clear.sized(11)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(AppTheme.accentText)
+                .buttonStyle(.plain)
+                .help("取消锁定")
+                .accessibilityLabel("取消锁定")
+            } else if let translation, translation.alignment.source.count > 1, !hasTabs || hint != nil {
+                ViewThatFits(in: .horizontal) {
+                    Text(hint ?? "悬停对照，单击锁定").font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            }
+            Spacer(minLength: 0)
+            if let translation {
+                CopyTranslationButton(text: translation.translation, showsLabel: !hasTabs)
+                    .id(model.resultRevision)
+            }
+            if hasTabs {
+                TranslationEngineTabs(model: model, engines: choices)
+            }
+        }
+        .frame(minHeight: hasTabs ? 32 : 26)
+    }
+}
+
 /// 编辑区、空译文和已有译文使用相同的图标尺寸与对齐方式。
 struct TranslationHeading: View {
     let title: LocalizedStringKey
@@ -70,7 +117,7 @@ struct LanguageMenu: View {
         } label: {
             Text(label)
                 .font(.headline)
-                .foregroundStyle(AppTheme.accent)
+                .foregroundStyle(AppTheme.accentText)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()

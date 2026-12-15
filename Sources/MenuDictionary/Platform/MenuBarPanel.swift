@@ -49,7 +49,7 @@ final class MenuBarPanel: NSObject, NSWindowDelegate {
 
         let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: frame.size))
         glass.style = .regular
-        glass.cornerRadius = 16
+        glass.cornerRadius = 19
         let host = controller.view
         host.frame = glass.bounds
         host.autoresizingMask = [.width, .height]
@@ -222,8 +222,9 @@ private final class PanelAppearance {
     var isDark = false
 
     var tint: NSColor {
-        let level = isDark ? 0.18 : 0.96
-        return NSColor(srgbRed: level, green: level, blue: level + 0.01, alpha: 0.9)
+        isDark
+            ? NSColor(srgbRed: 0.16, green: 0.17, blue: 0.20, alpha: 0.88)
+            : NSColor(srgbRed: 0.95, green: 0.96, blue: 0.98, alpha: 0.88)
     }
 
     var primary: Color { isDark ? Color(white: 0.95) : Color(white: 0.12) }

@@ -8,19 +8,83 @@ private struct HoverFixture: View {
     let translation: TextTranslation
     @State private var text = "First sentence. Second sentence."
     @State private var highlight: NSRange?
+    @State private var pinned: NSRange?
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack {
-            SourceTextEditor(text: $text, focus: $focused, maximumHeight: 100, highlight: highlight)
+            SourceTextEditor(text: $text, focus: $focused, maximumHeight: 100, highlight: pinned ?? highlight)
             TextTranslationView(result: translation, isReadingWindow: true, onHighlight: { highlight = $0 },
-                                translate: { _, _ in "第一句。\n第二句。" })
+                                translate: { _, _ in "第一句。\n第二句。" }, pinnedSource: $pinned)
         }
     }
 }
 
 private final class HoverWindow: NSWindow {
     override var isKeyWindow: Bool { true }
+}
+
+@MainActor
+@Test func switchingTabsInMainWindowKeepsThePinnedSentence() async throws {
+    _ = NSApplication.shared
+    let name = UUID().uuidString
+    let defaults = UserDefaults(suiteName: name)!
+    let directory = FileManager.default.temporaryDirectory.appending(path: name)
+    let window = HoverWindow(contentRect: NSRect(x: 20, y: 20, width: 520, height: 400),
+                             styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer {
+        window.close()
+        defaults.removePersistentDomain(forName: name)
+        try? FileManager.default.removeItem(at: directory)
+    }
+    let store = EngineStore(defaults: defaults, keys: EngineKeys(directory: directory))
+    var engine = Engine.presets[0]
+    engine.model = "fixture"
+    try store.save(engine, key: "fixture")
+    try store.keys.remove(engine.id)
+    let query = "We packed light. The sun rose."
+    let sentences = PassageSentence.split(query)
+    let pinned = sentences[1].range
+    func cache(_ engine: Engine?, _ values: [String]) -> TextTranslation {
+        let result = TextTranslation(source: query, sentences: Array(zip(sentences, values)))
+        let key = LookupCache.Key(text: query, scope: .text, engine: engine, source: nil, target: nil)
+        store.lookupCache.store(.init(result: .translation(result), detectedSource: "en"), for: key)
+        return result
+    }
+    let ai = cache(engine, ["我们轻装出行。", "太阳升起了。"])
+    let dictionary = cache(nil, ["我们只带了一点行李。", "太阳出来了。"])
+    let model = LookupModel(client: YoudaoClient(), initialQuery: query, engines: store) { _, _ in }
+    model.prepareMainWindow(query)
+    model.lookUp(query)
+    let host = NSHostingView(rootView: LookupDetailView(model: model))
+    host.sizingOptions = []
+    window.contentView = host
+    window.displayIfNeeded()
+    func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
+    func reader(_ value: TextTranslation) -> PassageTranslationView.Reader? {
+        views(host).compactMap { $0 as? PassageTranslationView.Reader }.first { $0.string == value.translation }
+    }
+    try await Task.sleep(for: .milliseconds(180))
+    host.layoutSubtreeIfNeeded()
+    let first = try #require(reader(ai))
+    let marker = try #require(views(host).compactMap { $0 as? SourceHighlight.Marker }.first)
+    let range = try #require(ai.targetRange(forSource: pinned, additional: [:]))
+    let rect = first.firstRect(forCharacterRange: NSRange(location: range.location, length: 1), actualRange: nil)
+    first.click(at: NSPoint(x: rect.midX, y: rect.midY))
+    let comparisons: [(Engine?, TextTranslation)] = [(engine, ai), (nil, dictionary), (engine, ai)]
+    for (index, comparison) in comparisons.enumerated() {
+        let (choice, result) = comparison
+        model.compareTranslation(using: choice)
+        let expected = try #require(result.targetRange(forSource: pinned, additional: [:]))
+        for _ in 0..<50 {
+            if marker.previous == pinned, reader(result)?.previous == expected, model.resultRevision == index + 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(model.resultRevision == index + 1)
+        #expect(marker.previous == pinned)
+        #expect(reader(result)?.previous == expected)
+    }
 }
 
 @MainActor
@@ -71,4 +135,27 @@ private final class HoverWindow: NSWindow {
     #expect(marker.previous == nil)
     #expect(!hasSourceColor(at: 1))
     #expect(reader.textStorage?.attribute(.backgroundColor, at: 0, effectiveRange: nil) == nil)
+
+    let handler = try #require(reader as? PassageTranslationView.Reader)
+    func clickText(at index: Int) {
+        let rect = reader.firstRect(forCharacterRange: NSRange(location: index, length: 1), actualRange: nil)
+        handler.click(at: NSPoint(x: rect.midX, y: rect.midY))
+    }
+
+    let target = PassageSentence.split(output)[1].range
+    clickText(at: target.location)
+    try await Task.sleep(for: .milliseconds(120))
+    try move(to: source, at: 1)
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(marker.previous == PassageSentence.split(phrase)[1].range)
+    clickText(at: target.location)
+    try await Task.sleep(for: .milliseconds(120))
+    #expect(marker.previous == nil)
+    reader.setSelectedRange(NSRange(location: 0, length: 3))
+    clickText(at: 0)
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(reader.selectedRange().length > 0)
+    try move(to: source, at: 1)
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(marker.previous == nil)
 }

@@ -104,10 +104,29 @@ private struct AIEntry: Decodable {
     自动识别词条语种，英文有准确词义时优先英文。非中英文词条给出中文释义和原语例句，不填英美音标或拼音。
     {"language":"原词的 ISO 639-1 语言代码","uk":"英音 IPA 不含斜杠","us":"美音 IPA 不含斜杠","pinyin":"中文词的拼音",
     "senses":[{"pos":"n.","text":"外语查词填中文释义，中文查词只填英文译词","gloss":"中文查词时的中文说明"}],
-    "phrases":["搭配及中文释义"],"examples":[{"en":"原语例句，中文查词时用英文","zh":"中文译文"}]}
+    "phrases":["搭配及中文释义"],"examples":[{"en":"原语例句，中文查词时用英文","zh":"中文译文","sense":1,"term":"原句中的对应原文","meaning":"译句中的对应原文"}]}
+    尽量用例句展示不同词义。sense 是对应 senses 的序号，从 1 开始，不确定填 0。term 和 meaning 分别逐字摘自 en 和 zh，只取该词及其对应译法。
     """
     struct Sense: Decodable { let pos: String?; let text: String; let gloss: String? }
-    struct Example: Decodable { let en: String; let zh: String }
+    struct Example: Decodable {
+        let en: String
+        let zh: String
+        let sense: Int?
+        let term: String?
+        let meaning: String?
+
+        private enum CodingKeys: CodingKey { case en, zh, sense, term, meaning }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            en = try fields.decode(String.self, forKey: .en)
+            zh = try fields.decode(String.self, forKey: .zh)
+            sense = (try? fields.decode(Int.self, forKey: .sense))
+                ?? (try? fields.decode(String.self, forKey: .sense)).flatMap(Int.init)
+            term = try? fields.decode(String.self, forKey: .term)
+            meaning = try? fields.decode(String.self, forKey: .meaning)
+        }
+    }
     let language: String?
     let uk: String?
     let us: String?
@@ -133,7 +152,15 @@ private struct AIEntry: Decodable {
             let ipa = (accent == .british ? entry.uk : entry.us)?.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
             return Definition.Pronunciation(accent: accent, phonetic: ipa, audioURL: YoudaoClient.voice(word, type: accent.rawValue))
         }
-        let examples = (entry.examples ?? []).map { Definition.Example(sentence: $0.en, translation: $0.zh) }
+        let examples = (entry.examples ?? []).map { example in
+            // 略掉的空释义会改变序号，不能用旧编号关联过滤后的列表。
+            let index = example.sense.flatMap { number -> Int? in
+                guard senses.count == entry.senses.count, number > 0, number <= senses.count else { return nil }
+                return number - 1
+            }
+            return Definition.Example(sentence: example.en, translation: example.zh, senseIndex: index,
+                                      sourceTerm: example.term, translatedTerm: example.meaning)
+        }
         return Definition(word: word, pronunciations: sounds, pinyin: chinese ? entry.pinyin : nil,
                           senses: senses, examples: examples, webTranslations: [], phrases: entry.phrases ?? [], foreignLanguage: foreign)
     }

@@ -5,6 +5,8 @@ struct LookupDetailView: View {
     let model: LookupModel
     @State private var draft: String
     @State private var sourceHighlight: NSRange?
+    @State private var pinnedSource: NSRange?
+    @State private var alignmentHint: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var editorFocused: Bool
     @Environment(\.displayScale) private var scale
@@ -24,7 +26,9 @@ struct LookupDetailView: View {
     }
 
     private var editorHighlight: NSRange? {
-        guard visibleResultKey == trimmedDraft, let sourceHighlight,
+        // 同一段原文切换引擎时，等待新译文期间仍然保留锁定的原句。
+        let hovered = visibleResultKey == trimmedDraft ? sourceHighlight : nil
+        guard model.query == trimmedDraft, let sourceHighlight = pinnedSource ?? hovered,
               let start = draft.firstIndex(where: { !$0.isWhitespace }) else { return nil }
         return NSRange(location: start.utf16Offset(in: draft) + sourceHighlight.location, length: sourceHighlight.length)
     }
@@ -37,7 +41,6 @@ struct LookupDetailView: View {
                         TranslationHeading(title: "原文", icon: .alignLeft).font(.headline)
                         LanguageMenu(model: model, side: .source)
                         Spacer()
-                        EngineMenu().frame(maxWidth: 280, alignment: .trailing)
                     }
 
                     SourceTextEditor(
@@ -69,32 +72,39 @@ struct LookupDetailView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
-                .background(.quaternary.opacity(0.38), in: .rect(cornerRadius: 16))
+                .background(AppTheme.editorBackground, in: .rect(cornerRadius: 16))
                 .overlay {
                     RoundedRectangle(cornerRadius: 16)
-                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 1 / scale)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.24), lineWidth: 1 / scale)
                         .allowsHitTesting(false)
                 }
 
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                    if let key = visibleResultKey {
-                        let current = key == trimmedDraft
-                        LookupResponseView(model: model, isReadingWindow: true) { range in
-                            if key == visibleResultKey { sourceHighlight = range }
-                        }
-                            .id(model.resultRevision)
-                            .disabled(!current)
-                            .allowsHitTesting(current)
-                            .accessibilityHidden(!current)
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity))
-                    } else if !trimmedDraft.isEmpty, model.query == trimmedDraft, model.hasDisplayContent {
-                        LookupResponseView(model: model, isReadingWindow: true)
+                VStack(alignment: .leading, spacing: 14) {
+                    if case .result(.definition) = model.content {
+                        EmptyView()
                     } else {
-                        TargetHeading(model: model)
+                        TranslationBar(model: model, pinnedSource: $pinnedSource, hint: alignmentHint)
                     }
+                    ZStack(alignment: .topLeading) {
+                        Color.clear
+                        if let key = visibleResultKey {
+                            let current = key == trimmedDraft
+                            let revision = model.resultRevision
+                            LookupResponseView(model: model, isReadingWindow: true, pinnedSource: $pinnedSource) { range in
+                                if revision == model.resultRevision, key == visibleResultKey { sourceHighlight = range }
+                            }
+                                .id(revision)
+                                .disabled(!current)
+                                .allowsHitTesting(current)
+                                .accessibilityHidden(!current)
+                                .transition(.opacity)
+                        } else if !trimmedDraft.isEmpty, model.query == trimmedDraft, model.hasDisplayContent {
+                            LookupResponseView(model: model, isReadingWindow: true)
+                        }
+                    }
+                    .onPreferenceChange(AlignmentHintKey.self) { alignmentHint = $0 }
+                    .animation(reduceMotion || trimmedDraft.isEmpty ? nil : .easeOut(duration: 0.14), value: model.resultRevision)
                 }
-                .animation(reduceMotion || trimmedDraft.isEmpty ? nil : .easeOut(duration: 0.17), value: visibleResultKey)
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -103,20 +113,26 @@ struct LookupDetailView: View {
             .padding(.bottom, 22)
         }
         .tint(AppTheme.accent)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(AppTheme.readingBackground)
         .onAppear { if draft.isEmpty { editorFocused = true } }
         .onChange(of: model.resultRevision) { sourceHighlight = nil }
-        .onChange(of: model.sourceOverride) { sourceHighlight = nil }
-        .onChange(of: model.target) { sourceHighlight = nil }
+        .onChange(of: model.sourceOverride) { clearHighlight() }
+        .onChange(of: model.target) { clearHighlight() }
         .onChange(of: model.engines.revision) { _, _ in
             sourceHighlight = nil
             model.engineChanged(model.engines.refreshDraft ? trimmedDraft : "")
         }
+        .onChange(of: model.engines.saved) { _, _ in model.discardRemovedPreview() }
         .onChange(of: trimmedDraft) { _, text in
-            sourceHighlight = nil
+            clearHighlight()
             model.editMainWindowQuery(text) {
                 (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
             }
         }
+    }
+
+    private func clearHighlight() {
+        sourceHighlight = nil
+        pinnedSource = nil
     }
 }

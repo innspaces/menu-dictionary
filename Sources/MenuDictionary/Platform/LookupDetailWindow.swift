@@ -56,6 +56,7 @@ final class LookupDetailWindow: NSObject, NSWindowDelegate {
         window.title = "翻译"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.backgroundColor = NSColor(AppTheme.readingBackground)
         window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.delegate = self

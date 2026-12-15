@@ -9,6 +9,7 @@ struct LookupSearchField: View {
     let onSubmit: () -> Void
     @State private var selection: TextSelection?
     @State private var selectOnFirstFocus = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 9) {
@@ -17,7 +18,8 @@ struct LookupSearchField: View {
                 .accessibilityHidden(true)
 
             TextField("查词或翻译文本", text: $query, selection: $selection)
-                .font(.system(size: 16, weight: .medium))
+                .lineLimit(1)
+                .font(.system(size: 17, weight: .medium))
                 .textFieldStyle(.plain)
                 .disableAutocorrection(true)
                 .foregroundStyle(.primary)
@@ -46,10 +48,12 @@ struct LookupSearchField: View {
         }
         .padding(.horizontal, 11)
         .frame(height: Self.height)
-        .background(.primary.opacity(0.055), in: .rect(cornerRadius: 12))
+        .background(.primary.opacity(0.035), in: .rect(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(.primary.opacity(0.075), lineWidth: 1)
+                .strokeBorder(focus.wrappedValue ? AppTheme.accentText.opacity(0.46) : Color.primary.opacity(0.08), lineWidth: 1)
+                .shadow(color: AppTheme.accent.opacity(focus.wrappedValue ? 0.25 : 0), radius: 3)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: focus.wrappedValue)
                 .allowsHitTesting(false)
         }
     }

@@ -6,12 +6,8 @@ import Observation
 @MainActor
 @Observable
 final class PronunciationPlayer: NSObject, @preconcurrency AVAudioPlayerDelegate {
-    struct Playback {
-        let url: URL
-        let startedAt: Date
-    }
-
-    private(set) var playing: Playback?
+    private(set) var playing: URL?
+    var playbackTime: TimeInterval { player?.currentTime ?? 0 }
     private(set) var errorMessage: String?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var player: AVAudioPlayer?
@@ -33,7 +29,7 @@ final class PronunciationPlayer: NSObject, @preconcurrency AVAudioPlayerDelegate
                 player.delegate = self
                 guard player.play() else { throw URLError(.cannotDecodeContentData) }
                 self.player = player
-                playing = Playback(url: url, startedAt: .now)
+                playing = url
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.errorMessage = "暂时无法播放发音"

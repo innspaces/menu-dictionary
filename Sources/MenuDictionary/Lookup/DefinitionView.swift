@@ -4,120 +4,218 @@ import SwiftUI
 struct DefinitionView: View {
     let definition: Definition
     let isReadingWindow: Bool
+    private let readings: [ExampleReading]
+    private let summaries: [String]
+    @State private var selectedSense: Int?
+    @State private var expanded = false
+    @State private var hoverSense: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var playback = PronunciationPlayer()
     private var bodySize: CGFloat { isReadingWindow ? 17 : 16 }
     private let secondarySize: CGFloat = 15
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if isReadingWindow {
-                    Text(definition.word)
-                        .font(.system(size: 24, weight: .semibold))
-                        .textSelection(.enabled)
-                }
+    init(definition: Definition, isReadingWindow: Bool) {
+        self.definition = definition
+        self.isReadingWindow = isReadingWindow
+        let rows = ExampleReading.readings(for: definition)
+        readings = rows
+        summaries = definition.senses.enumerated().map { index, sense in
+            guard !isReadingWindow, !rows.isEmpty, definition.senses.count > 1 else { return sense.translation }
+            let row = rows.first { $0.senseIndex == index }
+            let term = row?.targetMatch.flatMap { range in row?.example.translation.map { String($0[range]) } }
+            return sense.summary(matching: term)
+        }
+    }
 
-                if let language = definition.foreignLanguage {
-                    HStack(spacing: 10) {
-                        Text(language.sourceTitle)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(AppTheme.accent)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(AppTheme.accent.opacity(0.12), in: Capsule())
-                        if let url = YoudaoClient.voice(definition.word, language: language) {
-                            PronunciationButton(label: "播放" + language.sourceTitle + "发音", url: url, playback: playback)
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView { article }
+                .defaultScrollAnchor(.top)
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: selectedSense) {
+                    if selectedSense != nil {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                            proxy.scrollTo("examples")
                         }
                     }
                 }
-                if !definition.pronunciations.isEmpty {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { pronunciations }
-                            .fixedSize(horizontal: true, vertical: false)
-                        VStack(alignment: .leading, spacing: 2) { pronunciations }
-                    }
-                    .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
-                }
-                if let pinyin = definition.pinyin, !pinyin.isEmpty {
-                    Text("/ \(pinyin) /")
-                        .font(.system(size: secondarySize))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .accessibilityLabel("拼音 \(pinyin)")
-                }
-                if let errorMessage = playback.errorMessage {
-                    Text(errorMessage)
-                        .font(.system(size: secondarySize))
-                        .foregroundStyle(.secondary)
-                }
-
-                if definition.pinyin == nil && !definition.pronunciations.isEmpty {
-                    MenuSeparator()
-                }
-
-                ForEach(Array(definition.senses.enumerated()), id: \.offset) { _, sense in
-                    senseRow(sense)
-                }
-
-                if !definition.webTranslations.isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("网络").foregroundStyle(.secondary)
-                            .fixedSize()
-                        Text(definition.webTranslations.joined(separator: " · "))
-                            .textSelection(.enabled)
-                    }
-                    .font(.system(size: secondarySize))
-                }
-
-                if !definition.phrases.isEmpty {
-                    MenuSeparator()
-                    Text("常用搭配").font(.system(size: bodySize, weight: .semibold))
-                    Text(definition.phrases.joined(separator: "\n")).font(.system(size: secondarySize))
-                        .lineSpacing(5).textSelection(.enabled)
-                }
-                if !definition.examples.isEmpty {
-                    MenuSeparator().padding(.top, 3)
-                    examples
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .defaultScrollAnchor(.top)
         .onDisappear { playback.stop() }
     }
 
-    /// 汉英译词与播放按钮同排，中文补充释义另起一行。
-    private func senseRow(_ sense: Definition.Sense) -> some View {
-        let isTranslatedTerm = definition.pinyin != nil || sense.audioURL != nil || sense.gloss != nil
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let partOfSpeech = sense.partOfSpeech, !partOfSpeech.isEmpty {
-                    Text(partOfSpeech)
-                        .font(.system(size: isReadingWindow ? 14 : 13, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 31, alignment: .leading)
+    private var article: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if isReadingWindow {
+                Text(definition.word)
+                    .font(.system(size: 24, weight: .semibold))
+                    .textSelection(.enabled)
+            }
+
+            if let language = definition.foreignLanguage {
+                HStack(spacing: 10) {
+                    Text(language.sourceTitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(AppTheme.accentText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(AppTheme.accent.opacity(0.12), in: Capsule())
+                    if let url = YoudaoClient.voice(definition.word, language: language) {
+                        PronunciationButton(label: "播放" + language.sourceTitle + "发音", url: url, playback: playback)
+                    }
                 }
-                HStack(spacing: PronunciationButton.textSpacing) {
-                    Text(sense.translation)
-                        .font(isTranslatedTerm ? .system(size: 19, weight: .semibold) : .system(size: bodySize))
-                        .lineSpacing(3)
+            }
+            if let phonetic = definition.sharedPhonetic {
+                HStack(spacing: 4) {
+                    Text("/\(phonetic)/")
+                        .font(.system(size: 16)).foregroundStyle(.secondary)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    ForEach(definition.pronunciations) { pronunciation in
+                        if let url = pronunciation.audioURL {
+                            PronunciationButton(label: "播放\(pronunciation.accent.title)式发音",
+                                                url: url, playback: playback, accentTitle: pronunciation.accent.title)
+                                .fixedSize()
+                        }
+                    }
+                }
+            } else if !definition.pronunciations.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { pronunciations }
+                        .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 2) { pronunciations }
+                }
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+            }
+            if let pinyin = definition.pinyin, !pinyin.isEmpty {
+                Text("/ \(pinyin) /")
+                    .font(.system(size: secondarySize))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .accessibilityLabel("拼音 \(pinyin)")
+            }
+            if let errorMessage = playback.errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: secondarySize))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(definition.senses.enumerated()), id: \.offset) { index, sense in
+                    senseRow(sense, at: index)
+                }
+            }
+
+            if summaries != definition.senses.map(\.translation) {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(expanded ? "收起释义" : "展开完整释义")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2.bold())
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(AppTheme.accentText)
+                    .frame(maxWidth: .infinity, minHeight: 22)
+                    .contentShape(.rect)
+                }.buttonStyle(.plain)
+            }
+            if !readings.isEmpty {
+                MenuSeparator()
+                examples.id("examples")
+            }
+
+            if !definition.webTranslations.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("网络").foregroundStyle(.secondary)
+                        .fixedSize()
+                    Text(definition.webTranslations.joined(separator: " · "))
                         .textSelection(.enabled)
+                }
+                .font(.system(size: secondarySize))
+            }
+
+            if !definition.phrases.isEmpty {
+                MenuSeparator()
+                Text("常用搭配").font(.system(size: bodySize, weight: .semibold))
+                Text(definition.phrases.joined(separator: "\n")).font(.system(size: secondarySize))
+                    .lineSpacing(5).textSelection(.enabled)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 保留独立的发音按钮和文本选区，整行的空白也可用于切换关联例句。
+    private func senseRow(_ sense: Definition.Sense, at index: Int) -> some View {
+        let isTranslatedTerm = definition.pinyin != nil || sense.audioURL != nil || sense.gloss != nil
+        let selectable = definition.senses.count > 1 && readings.contains { $0.senseIndex == index }
+        let selected = selectedSense == index
+        let row = HStack(alignment: .firstTextBaseline, spacing: 7) {
+            if let pos = sense.partOfSpeech, !pos.isEmpty {
+                Text(pos)
+                    .font(.system(size: isReadingWindow ? 14 : 13, weight: .medium, design: .monospaced))
+                    .foregroundStyle(selected ? AppTheme.accentText : .secondary)
+                    .frame(minWidth: 34, alignment: .leading)
+                    .fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: PronunciationButton.textSpacing) {
+                    Text(verbatim: expanded ? sense.translation : summaries[index])
+                        .font(isTranslatedTerm ? .system(size: 19, weight: .semibold) : .system(size: bodySize))
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                        .allowsHitTesting(!selectable)
                         .fixedSize(horizontal: false, vertical: true)
                     if let url = sense.audioURL {
                         PronunciationButton(label: "播放 \(sense.translation) 的发音", url: url, playback: playback)
                     }
                 }
+                if let gloss = sense.gloss {
+                    Text(verbatim: gloss)
+                        .font(.system(size: secondarySize))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .allowsHitTesting(!selectable)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if let gloss = sense.gloss {
-                Text(gloss)
-                    .font(.system(size: secondarySize))
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(2)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if selectable {
+                Image(systemName: selected ? "checkmark" : "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(selected ? AppTheme.accentText : .secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .frame(minHeight: selectable ? 40 : 34)
+        .background(selected ? AppTheme.selection : .primary.opacity(hoverSense == index ? 0.055 : 0), in: .rect(cornerRadius: 10))
+        .contentShape(.rect)
+        .padding(.horizontal, -8)
+
+        func toggle() { selectedSense = selected ? nil : index }
+        return Group {
+            if selectable {
+                row.onTapGesture(perform: toggle)
+                    .contextMenu {
+                        Button("复制释义") {
+                            let pasteboard = NSPasteboard.general
+                            pasteboard.clearContents()
+                            pasteboard.setString(sense.translation, forType: .string)
+                        }
+                    }
+                    .onHover { inside in
+                        if inside { hoverSense = index } else if hoverSense == index { hoverSense = nil }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAction(named: selected ? "显示全部例句" : "只看相关例句", toggle)
+                    .help(selected ? "显示全部例句" : "只看相关例句")
+            } else {
+                row
             }
         }
     }
@@ -150,21 +248,35 @@ struct DefinitionView: View {
                 Text("例句")
                     .font(.system(size: bodySize, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
+                if selectedSense != nil {
+                    Spacer()
+                    Button("显示全部") { selectedSense = nil }
+                        .font(.system(size: 13)).buttonStyle(.plain).foregroundStyle(AppTheme.accentText)
+                }
             }
-            ForEach(Array(definition.examples.enumerated()), id: \.offset) { _, example in
-                ExampleRow(example: example, bodySize: bodySize, secondarySize: secondarySize, isReadingWindow: isReadingWindow)
+            ForEach(readings.filter { selectedSense == nil || $0.senseIndex == selectedSense }) { reading in
+                ExampleRow(reading: reading, bodySize: bodySize, secondarySize: secondarySize, isReadingWindow: isReadingWindow)
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: selectedSense)
     }
 }
 
 private struct ExampleRow: View {
-    let example: Definition.Example
+    let reading: ExampleReading
     let bodySize: CGFloat
     let secondarySize: CGFloat
     let isReadingWindow: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
+
+    private func highlighted(_ text: String, match: Range<String.Index>?) -> Text {
+        guard let match else { return Text(verbatim: text) }
+        var marked = AttributedString(text[match])
+        marked.foregroundColor = AppTheme.accentText
+        marked.inlinePresentationIntent = .stronglyEmphasized
+        return Text(AttributedString(text[..<match.lowerBound]) + marked + AttributedString(text[match.upperBound...]))
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -174,9 +286,10 @@ private struct ExampleRow: View {
                 .frame(width: 5, height: bodySize * 1.2)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(example.sentence).font(.system(size: bodySize, weight: .medium))
-                if let translation = example.translation, !translation.isEmpty {
-                    Text(translation).font(.system(size: secondarySize)).foregroundStyle(.secondary)
+                highlighted(reading.example.sentence, match: reading.sourceMatch)
+                    .font(.system(size: bodySize))
+                if let translation = reading.example.translation, !translation.isEmpty {
+                    highlighted(translation, match: reading.targetMatch).font(.system(size: secondarySize)).foregroundStyle(.secondary)
                 }
             }
             .lineSpacing(3)

@@ -39,6 +39,30 @@ private func passageClient() -> YoudaoClient {
     return YoudaoClient(configuration: config)
 }
 
+@MainActor
+@Test func singleLinePanelSubmitsOriginalParagraphAndSkipsSuggestions() {
+    var submitted = ""
+    let model = LookupModel(client: passageClient()) { _, text in submitted = text }
+    let paragraph = "We packed light.\r\nThe sun rose."
+    model.updateQuery(paragraph)
+    #expect(model.panelQuery == "We packed light. The sun rose.")
+    model.updateQuery(model.panelQuery)
+    #expect(model.query == paragraph)
+    model.submit()
+    #expect(submitted == paragraph)
+    let sentence = "No description, website, or topics provided."
+    model.updateQuery(sentence)
+    guard case .empty = model.content else {
+        Issue.record("整句输入应提示用户按回车打开主窗口")
+        return
+    }
+    model.submit()
+    #expect(submitted == sentence)
+    #expect(LookupIntent(String(sentence.dropLast())) == .passage)
+    #expect(LookupIntent("light") == .word)
+    #expect(LookupIntent("public transport") != .passage)
+}
+
 @Test func prefersWholeTranslation() async throws {
     guard case .translation(let result) = try await passageClient().lookup("We are ready. Go now!") else {
         Issue.record("缺少整段译文"); return

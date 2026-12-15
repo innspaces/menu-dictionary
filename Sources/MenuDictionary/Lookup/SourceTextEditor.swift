@@ -32,6 +32,6 @@ struct SourceTextEditor: View {
                     .overlay { SourceHighlight(range: highlight).accessibilityHidden(true) }
             }
             .font(.system(size: 18))
-            .lineSpacing(4)
+            .lineSpacing(6)
     }
 }

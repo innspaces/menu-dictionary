@@ -14,13 +14,19 @@ enum LookupIntent {
             self = .word
             return
         }
+        // 长段落直接进入主窗口，输入过程中不必逐词标注。
+        if text.count > 48 {
+            self = .passage
+            return
+        }
         let tagger = NLTagger(tagSchemes: [.lexicalClass])
         tagger.string = text
         let words = tagger.tags(
             in: text.startIndex..<text.endIndex, unit: .word, scheme: .lexicalClass,
             options: [.omitWhitespace, .omitPunctuation]
         ).compactMap(\.0)
-        if words.count > 1 && (words.count >= 8 || text.last.map { ".!?。！？".contains($0) } == true) {
+        let hasClauses = words.count >= 5 && text.contains { ",，;；".contains($0) }
+        if words.count > 1 && (words.count >= 8 || hasClauses || text.last.map { ".!?。！？".contains($0) } == true) {
             self = .passage
         } else if words.count > 1 && (words.contains(.verb) || words.last == .adjective && words.contains(.pronoun)) {
             // 无句号的句子和动词短语可能相似。有词典义项时仍留在弹层。

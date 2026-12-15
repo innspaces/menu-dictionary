@@ -38,6 +38,11 @@ final class LookupCache {
         return hit.value
     }
 
+    /// 构造对照选项时不改变最近使用次序。
+    func peek(_ key: Key) -> Value? {
+        entries.first { $0.key == key }?.value
+    }
+
     func store(_ value: Value, for key: Key) {
         entries.removeAll { $0.key == key }
         var cost = key.text.utf8.count + value.result.estimatedBytes
@@ -76,7 +81,8 @@ private extension LookupResult {
                 bytes += (sense.partOfSpeech?.utf8.count ?? 0) + (sense.audioURL?.absoluteString.utf8.count ?? 0)
             }
             for example in word.examples {
-                bytes += 48 + example.sentence.utf8.count + (example.translation?.utf8.count ?? 0)
+                bytes += 96 + example.sentence.utf8.count + (example.translation?.utf8.count ?? 0)
+                bytes += (example.sourceTerm?.utf8.count ?? 0) + (example.translatedTerm?.utf8.count ?? 0)
             }
             for item in word.phrases + word.webTranslations { bytes += 24 + item.utf8.count }
             return bytes

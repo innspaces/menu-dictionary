@@ -1,16 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="brand" x1="0%" y1="0%" x2="75%" y2="100%">
-      <stop stop-color="#546fff"/>
-      <stop offset=".48" stop-color="#3b5bff"/>
-      <stop offset="1" stop-color="#344fed"/>
+    <linearGradient id="brand" x1="20%" y1="0%" x2="74%" y2="100%">
+      <stop stop-color="#779bff"/>
+      <stop offset=".47" stop-color="#3b5bff"/>
+      <stop offset="1" stop-color="#2439ce"/>
     </linearGradient>
+    <linearGradient id="rim" x1="24%" y1="0%" x2="55%" y2="100%">
+      <stop stop-color="#fff" stop-opacity=".66"/>
+      <stop offset=".48" stop-color="#c2d8ff" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#a9c4ff" stop-opacity=".43"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0%" y1="17%" x2="100%" y2="84%">
+      <stop stop-color="#fff" stop-opacity=".36"/>
+      <stop offset=".65" stop-color="#d9f7ff" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#152da9" stop-opacity=".23"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".67" stop-color="#f5fbff"/>
+      <stop offset="1" stop-color="#cfe4ff"/>
+    </linearGradient>
+    <path id="book" d="M10 19h-6a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1h6a2 2 0 0 1 2 2a2 2 0 0 1 2 -2h6a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-6a2 2 0 0 0 -2 2a2 2 0 0 0 -2 -2z"/>
   </defs>
   <rect x="80" y="80" width="864" height="864" rx="194" fill="url(#brand)"/>
-  <!-- 书页沿用项目中的 Tabler vocabulary，图形和底板分别留出缩小后的辨识空间。 -->
-  <g transform="translate(176 179) scale(28)" fill="none" stroke="#fff" stroke-width="1.8"
-     stroke-linecap="round" stroke-linejoin="round">
-    <path d="M10 19h-6a1 1 0 0 1 -1 -1v-14a1 1 0 0 1 1 -1h6a2 2 0 0 1 2 2a2 2 0 0 1 2 -2h6a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-6a2 2 0 0 0 -2 2a2 2 0 0 0 -2 -2z"/>
-    <path d="M12 5v16M7 7h1M7 11h1M16 7h1M16 11h1M16 15h1"/>
+  <rect x="86" y="86" width="852" height="852" rx="188" fill="none" stroke="url(#rim)" stroke-width="10"/>
+  <!-- 透明书页沿用 Tabler vocabulary 的轮廓。小尺寸下保留清晰的中缝和字行。 -->
+  <g xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate(176 180) scale(28)" stroke-linejoin="round" stroke-linecap="round">
+    <use xlink:href="#book" transform="translate(0 .66)" stroke="#122dad" stroke-opacity=".33" stroke-width="1.9" fill="#192cba" fill-opacity=".22"/>
+    <use xlink:href="#book" fill="url(#paper)"/>
+    <path d="M12 5q0 -2 2 -2h6a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-6a2 2 0 0 0 -2 2z" fill="url(#paper)"/>
+    <use xlink:href="#book" fill="none" stroke="url(#edge)" stroke-width="1.75"/>
+    <path d="M12 5v16M7 7h1M7 11h1M16 7h1M16 11h1M16 15h1" stroke="url(#edge)" stroke-width="1.75"/>
   </g>
 </svg>

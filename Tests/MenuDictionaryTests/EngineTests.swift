@@ -53,7 +53,7 @@ private final class EngineFixture: URLProtocol, @unchecked Sendable {
             mime = "text/event-stream"
             body = #"""
             event: content_block_delta
-            data: {"delta":{"type":"text_delta","text":"{\"uk\":\"test\",\"senses\":[{\"text\":\"测试\"}],\"phrases\":[\"a test\"],\"examples\":[{\"en\":\"Test it.\",\"zh\":\"测试一下。\"}]}"}}
+            data: {"delta":{"type":"text_delta","text":"{\"uk\":\"test\",\"senses\":[{\"text\":\"测试\"}],\"phrases\":[\"a test\"],\"examples\":[{\"en\":\"Test it.\",\"zh\":\"测试一下。\",\"sense\":1,\"term\":\"Test\",\"meaning\":\"测试\"},{\"en\":\"Another example.\",\"zh\":\"另一个例子。\",\"sense\":\"999\"}]}"}}
 
             event: message_stop
             data: {"type":"message_stop"}
@@ -93,6 +93,10 @@ private func transport(_ api: EngineProtocol, key: String = "test") -> AITranspo
     #expect(word.pronunciations.compactMap(\.audioURL).count == 2)
     #expect(word.phrases == ["a test"])
     #expect(word.examples.first?.translation == "测试一下。")
+    #expect(word.examples.first?.senseIndex == 0)
+    #expect(word.examples.first?.sourceTerm == "Test")
+    #expect(word.examples.first?.translatedTerm == "测试")
+    #expect(word.examples.last?.senseIndex == nil)
 }
 
 @Test func unauthorizedRequiresExplicitRetry() async throws {

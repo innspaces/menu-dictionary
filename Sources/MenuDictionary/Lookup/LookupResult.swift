@@ -3,6 +3,20 @@ import Foundation
 struct Suggestion: Decodable, Sendable {
     let entry: String
     let explain: String
+
+    /// 联想过长时按完整义项取舍，省略词形说明和义项末尾的长注释。
+    var briefMeanings: [String] {
+        let clean = explain.replacingOccurrences(
+            of: #"（[^（）]*(过去式|分词|第三人称|复数|比较级|最高级)[^（）]*）"#,
+            with: "", options: .regularExpression
+        ).replacingOccurrences(
+            of: #"(?<=\p{Han})（[^（）]{10,}）(?=\s*(?:[；;：]|$))"#,
+            with: "", options: .regularExpression
+        )
+        return clean.prefix { $0 != "：" }
+            .split(maxSplits: 2) { "；;".contains($0) }
+            .prefix(2).map { String($0).trimmed }.filter { !$0.isEmpty }
+    }
 }
 
 enum LookupResult: Sendable {
@@ -17,6 +31,18 @@ struct Definition: Sendable {
         let audioURL: URL?
         let gloss: String?
 
+        /// 按完整义项收起过长的词典条目，尽量带上例句中使用的词义。
+        func summary(matching term: String?) -> String {
+            guard partOfSpeech != nil, translation.count > 13 else { return translation }
+            let groups = translation.components(separatedBy: "；")
+            guard let first = groups.first, groups.count > 1 else { return translation }
+            if let term, !first.contains(term), let hit = groups.first(where: { $0.contains(term) }) {
+                let terms = [first, hit].map { $0.components(separatedBy: "，").first ?? $0 }
+                return terms.joined(separator: "；")
+            }
+            return first
+        }
+
         init(partOfSpeech: String?, translation: String, audioURL: URL?, gloss: String? = nil) {
             self.partOfSpeech = partOfSpeech
             self.translation = translation
@@ -29,6 +55,9 @@ struct Definition: Sendable {
     struct Example: Sendable {
         let sentence: String
         let translation: String?
+        var senseIndex: Int? = nil
+        var sourceTerm: String? = nil
+        var translatedTerm: String? = nil
     }
 
     struct Pronunciation: Identifiable, Sendable {
@@ -59,6 +88,13 @@ struct Definition: Sendable {
     let webTranslations: [String]
     var phrases: [String] = []
     var foreignLanguage: PassageLanguage? = nil
+
+    var sharedPhonetic: String? {
+        guard pronunciations.count == 2, let first = pronunciations.first?.phonetic?.trimmed,
+              !first.isEmpty, pronunciations.allSatisfy({ $0.phonetic?.trimmed == first && $0.audioURL != nil })
+        else { return nil }
+        return first
+    }
 
     /// 汉英词条优先使用词典读音，未标注时用系统中文分词器按词注音。
     static func chinese(word: String, pinyin: String?, senses: [Sense], examples: [Example], webTranslations: [String] = []) -> Self {
@@ -92,7 +128,20 @@ struct TextTranslation: Sendable {
     let source: String
     let translation: String
     let alignment: SentenceAlignment
-    let sentencePairs: [NSRange: NSRange]
+    var sentencePairs: [NSRange: NSRange]
+
+    /// 保留原文范围作为锁定依据，不假设两个引擎会用相同的句数或译文长度。
+    func targetRange(forSource range: NSRange, additional: [NSRange: NSRange]) -> NSRange? {
+        if let explicit = sentencePairs.first(where: { $0.value == range }) { return explicit.key }
+        if let verified = additional.first(where: { $0.value == range }) { return verified.key }
+        if alignment.source.first?.range == range, case .inPassage(let full) = alignment.singleSentenceMatch { return full }
+        return nil
+    }
+
+    func targetRange(at offset: Int) -> NSRange? {
+        sentencePairs.keys.first { NSLocationInRange(offset, $0) }
+            ?? alignment.target.first { NSLocationInRange(offset, $0.range) }?.range
+    }
 
     init(source: String, translation: String) {
         self.source = source
