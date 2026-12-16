@@ -12,6 +12,8 @@ private final class PassageFixture: URLProtocol, @unchecked Sendable {
         let body: String
         let language = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "le" }?.value
         switch query {
+        case "请下载：https://www.example.com/dashboard/downloader。":
+            body = #"{"input":"请下载：https://www.example.com/dashboard/downloader。","meta":{"guessLanguage":"eng"},"fanyi":{"type":"zh-CHS2en","tran":"Download here: https://www.example.com/dashboard/downloader."}}"#
         case "The train leaves at nine." where language == "fr":
             body = #"{"input":"The train leaves at nine.","fanyi":{"type":"fr2zh-CHS","tran":"火车九点开。"}}"#
         case "The train leaves at nine.":
@@ -110,6 +112,48 @@ private func passageClient() -> YoudaoClient {
     #expect(try PassageDirection(source: french, target: .english).steps() == [.french, .english])
     #expect(try PassageDirection(source: "zh", target: .japanese).steps() == [.japanese])
     #expect(throws: EngineError.self) { try PassageDirection(source: "zh", target: .italian).steps() }
+}
+
+@MainActor
+@Test func chinesePassageWithLinkTargetsEnglishAndKeepsOriginalInput() throws {
+    let url = "https://www.example.com/dashboard/downloader"
+    let text = "问题已修复。请通过以下链接重新下载：\(url)。"
+    let model = LookupModel(client: passageClient(), initialQuery: text) { _, _ in }
+    model.prepareMainWindow(text)
+    #expect(model.detectedSource == "zh")
+    #expect(model.direction.target == .english)
+    #expect(NumberedPassage.prompt("", target: model.direction.target).contains("目标语言为英文"))
+    #expect(try NumberedPassage(model.query).input.contains(url))
+    #expect(model.query == text)
+}
+
+@Test func linksAndEmailDoNotDetermineThePassageLanguage() {
+    let link = "https://www.example.com/dashboard/downloader"
+    #expect(PassageLanguage.detect("請再試一次：\(link)。") == "zh")
+    #expect(PassageLanguage.detect("\(link)\n请联系 support@example.com 后重试。") == "zh")
+    #expect(PassageLanguage.detect("こちらのリンクから再度ダウンロードしてください：\(link)。") == "ja")
+    #expect(PassageLanguage.detect("Please download the video again at \(link).") == "en")
+}
+
+@Test func productNamesInsideChineseProseDoNotChangeTranslationDirection() {
+    #expect(PassageLanguage.detect("修复了 Video Tools 的 Dashboard Downloader 下载问题。") == "zh")
+    #expect(PassageLanguage.detect("请查看 README.md 和 API 文档。") == "zh")
+    #expect(PassageLanguage.detect("How do I translate 中文?") == "en")
+    #expect(PassageLanguage.detect("Please read 中文使用说明 for details.") == "en")
+    #expect(PassageLanguage.detect("詳細は API 仕様書をご覧ください。") == "ja")
+    #expect(PassageLanguage.detect("이 링크에서 다시 다운로드하세요. https://example.com/download") == "ko")
+}
+
+@Test func youdaoHintCannotReverseDirectionOfChineseTextWithLink() async throws {
+    let text = "请下载：https://www.example.com/dashboard/downloader。"
+    let response = try await passageClient().translatePassage(text, target: nil)
+    #expect(response.direction.source == "zh")
+    #expect(response.direction.target == .english)
+    guard case .translation(let answer) = response.result else {
+        Issue.record("未保留中文正文的翻译方向"); return
+    }
+    #expect(answer.source == text)
+    #expect(answer.translation == "Download here: https://www.example.com/dashboard/downloader.")
 }
 
 @Test func serviceDetectionCorrectsDirectionAndKeepsManualTarget() async throws {

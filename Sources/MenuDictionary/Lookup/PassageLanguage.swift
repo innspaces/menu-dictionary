@@ -44,9 +44,28 @@ enum PassageLanguage: String, CaseIterable, Sendable {
         return PassageLanguage(rawValue: code)?.rawValue
     }
 
-    static func detect(_ text: String) -> String? {
-        guard !text.isEmpty, let language = NLLanguageRecognizer.dominantLanguage(for: String(text.prefix(2000))),
-              language != .undetermined else { return nil }
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    // 只弱化两侧都是汉字的短英文片段，如「查看 README.md 和 API 文档」，保留成句的外语。
+    private static let embeddedTerms: NSRegularExpression? = {
+        let token = #"[A-Za-z][A-Za-z0-9_./+#-]*"#
+        return try? NSRegularExpression(pattern: #"(?<=\p{Han})\h*\#(token)(?:\h+\#(token)){0,3}\h*(?=\p{Han})"#)
+    }()
+
+    /// 只过滤识别样本，原文、翻译请求与逐句范围保持不变。
+    static func detect(_ text: String, youdaoHint: String? = nil) -> String? {
+        let sample = String(text.prefix(2000))
+        var body = sample
+        if let linkDetector, sample.contains(".") || sample.contains("://") || sample.contains("@") {
+            body = linkDetector.stringByReplacingMatches(in: sample, range: NSRange(sample.startIndex..., in: sample), withTemplate: " ")
+        }
+        if let embeddedTerms, body.utf8.contains(where: { $0 >= 128 }) {
+            body = embeddedTerms.stringByReplacingMatches(in: body, range: NSRange(body.startIndex..., in: body), withTemplate: " ")
+        }
+        // 有道基于全文猜测语种。过滤后优先使用正文，普通段落仍允许有道校正。
+        if let youdaoHint, body == sample { return youdaoHint }
+        guard body.contains(where: \.isLetter),
+              let language = NLLanguageRecognizer.dominantLanguage(for: body),
+              language != .undetermined else { return youdaoHint }
         return language.rawValue.split(separator: "-").first.map(String.init)
     }
 }

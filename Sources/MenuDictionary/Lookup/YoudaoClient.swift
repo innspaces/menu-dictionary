@@ -126,8 +126,8 @@ struct YoudaoClient: Sendable {
         do {
             let first = try await translationResponse(text, language: initial.rawValue)
             if source == nil, (first.fanyi?.input ?? first.input) == text,
-               let detected = PassageLanguage.youdaoCode(first.meta?.guessLanguage) {
-                direction = PassageDirection(source: detected, target: target)
+               let hint = PassageLanguage.youdaoCode(first.meta?.guessLanguage), hint != direction.source {
+                direction = PassageDirection(source: PassageLanguage.detect(text, youdaoHint: hint), target: target)
             }
             if let value = try await sentenceTranslation(for: text, direction: direction, first: (initial, first)) {
                 return (direction, .translation(TextTranslation(source: query, translation: value)))
