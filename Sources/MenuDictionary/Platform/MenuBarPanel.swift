@@ -129,13 +129,36 @@ final class MenuBarPanel: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        // 点状态栏时失焦通知可能先于按钮动作。让这次点击先完成，避免刚收起就又打开。
+        if NSEvent.pressedMouseButtons & 0b11 != 0, screenFrame(of: anchor)?.contains(NSEvent.mouseLocation) == true {
+            return
+        }
+        DispatchQueue.main.async { [weak self, weak controller = contentController] in
+            guard let self, let controller, self.contentController === controller,
+                  !self.window.isKeyWindow else { return }
+            self.dismiss()
+        }
+    }
+
+    private func screenFrame(of anchor: NSView?) -> NSRect? {
+        guard let anchor, let window = anchor.window else { return nil }
+        return window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    }
+
+    /// 系统菜单栏可能通过其他窗口转发点击，也可能只提供屏幕坐标。
+    private func dismissIfOutside(_ event: NSEvent) {
+        guard event.window !== window else { return }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            if let buttonWindow = anchor?.window, event.window === buttonWindow { return }
+            let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
+            if screenFrame(of: anchor)?.contains(point) == true { return }
+        }
         dismiss()
     }
 
     /// 在图标所在屏幕内定位无箭头面板。
     private func frame(under anchor: NSView, size: NSSize) -> NSRect? {
-        guard let anchorWindow = anchor.window, let screen = anchorWindow.screen else { return nil }
-        let anchorRect = anchorWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        guard let screen = anchor.window?.screen, let anchorRect = screenFrame(of: anchor) else { return nil }
         let available = screen.visibleFrame
         let x = max(available.minX + 8, min(anchorRect.midX - size.width / 2, available.maxX - size.width - 8))
         let top = floor(min(anchorRect.minY, available.maxY) - 2)
@@ -152,13 +175,11 @@ final class MenuBarPanel: NSObject, NSWindowDelegate {
             if event.type == .keyDown {
                 return self.handleKey(event) ? nil : event
             }
-            if event.window !== self.window && event.window !== self.anchor?.window {
-                self.dismiss()
-            }
+            self.dismissIfOutside(event)
             return event
         }
-        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseEvents) { [weak self] _ in
-            self?.dismiss()
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseEvents) { [weak self] event in
+            self?.dismissIfOutside(event)
         }
     }
 
