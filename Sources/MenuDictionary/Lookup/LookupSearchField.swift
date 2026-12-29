@@ -43,6 +43,7 @@ struct LookupSearchField: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .background { PanelActionCursor() }
                 .accessibilityLabel("清空搜索")
             }
         }

@@ -52,6 +52,7 @@ struct LookupView: View {
                 menu.fixedSize(horizontal: false, vertical: true)
                 ScrollView { menu }
             }
+            .background { PanelActionCursor() }
         } else if model.content.suggestions != nil || showsDetail {
             let entries = model.content.suggestions
             let height = entries.map { CGFloat($0.count) * SuggestionList.rowHeight } ?? readingHeight
@@ -66,6 +67,7 @@ struct LookupView: View {
                             }
                         }
                         .scrollBounceBehavior(.basedOnSize)
+                        .background { PanelActionCursor() }
                         .onChange(of: model.selectedIndex) { _, index in
                             if let index { proxy.scrollTo(index) }
                         }
@@ -82,6 +84,33 @@ struct LookupView: View {
             .clipped()
         } else {
             LookupResponseView(model: model)
+        }
+    }
+}
+
+/// 非激活面板离开输入框时可能保留文本光标。只跟踪操作区，不接管点击和键盘焦点。
+struct PanelActionCursor: NSViewRepresentable {
+    func makeNSView(context: Context) -> Region {
+        let view = Region()
+        // 未裁剪时 visibleRect 可能覆盖整个面板，连搜索框也会被跟踪。
+        view.clipsToBounds = true
+        view.addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseMoved, .mouseEnteredAndExited],
+            owner: view, userInfo: nil
+        ))
+        return view
+    }
+
+    func updateNSView(_ view: Region, context: Context) {}
+
+    final class Region: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func mouseEntered(with event: NSEvent) { restoreArrow() }
+        override func mouseMoved(with event: NSEvent) { restoreArrow() }
+
+        private func restoreArrow() {
+            if NSCursor.current == .iBeam { NSCursor.arrow.set() }
         }
     }
 }
